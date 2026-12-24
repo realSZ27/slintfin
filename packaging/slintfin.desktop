@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Slintfin
+Comment=Watch movies and shows from a Jellyfin server
+Exec=slintfin
+Icon=slintfin
+Categories=AudioVideo;Video;Player;
+Terminal=false

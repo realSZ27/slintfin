@@ -15,7 +15,16 @@ export component Player inherits Rectangle {
     property <bool> active: true;
     property <bool> menu-open;
     property <bool> settings-open;
-    property <bool> show-controls: root.active || root.menu-open || root.settings-open || PlayerState.paused || seek-bar.dragging;
+    changed settings-open => { root.typing = false; }
+    property <bool> typing;   // in a text field
+    changed typing => {
+        if (!root.typing) {
+            keys.focus();
+        }
+    }
+    property <float> volume: PlayerState.video-volume;
+    changed volume => { root.wake(); }
+    property <bool> show-controls: root.active || root.menu-open || root.settings-open || seek-bar.dragging;
 
     property <bool> next-episode-hidden;
     property <bool> offer-next-episode: PlayerState.next-episode.id != "" && !root.next-episode-hidden
@@ -51,6 +60,13 @@ export component Player inherits Rectangle {
 
         // Captured, so that a slider that was clicked doesn't take the arrow keys.
         capture-key-pressed(event) => {
+            if (root.typing) {
+                if (event.text == Key.Return || event.text == Key.Escape) {
+                    root.typing = false;
+                    return accept;
+                }
+                return reject;
+            }
             if (event.text == " " || event.text == "k") {
                 PlayerState.toggle-pause();
             } else if (event.text == Key.LeftArrow) {
@@ -317,6 +333,7 @@ export component Player inherits Rectangle {
                 PlayerSettings {
                     x: parent.width - self.width - 8px;
                     y: parent.height - self.height - 56px;
+                    typing <=> root.typing;
                     close => { root.settings-open = false; }
                 }
             }

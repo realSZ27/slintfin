@@ -47,13 +47,55 @@ impl Default for Settings {
     }
 }
 
-/// The choices for `max_bitrate`. There are no resolutions in the names, because
-/// the server decides about those.
-pub const QUALITIES: [(Option<i32>, &str); 6] = [
-    (None, "Original"),
-    (Some(20_000_000), "20 Mbit/s"),
-    (Some(10_000_000), "10 Mbit/s"),
-    (Some(5_000_000), "5 Mbit/s"),
-    (Some(2_500_000), "2.5 Mbit/s"),
-    (Some(700_000), "0.7 Mbit/s"),
+/// The choices for `max_bitrate`, the same as in Jellyfin's web client. Without
+/// its resolutions, because the server decides about those.
+pub const QUALITIES: [i32; 14] = [
+    120_000_000,
+    80_000_000,
+    60_000_000,
+    40_000_000,
+    20_000_000,
+    15_000_000,
+    10_000_000,
+    8_000_000,
+    6_000_000,
+    4_000_000,
+    3_000_000,
+    1_500_000,
+    720_000,
+    420_000,
 ];
+
+/// The choices that the web client gives for a video with this bitrate: what is
+/// below it, and one above.
+pub fn qualities_for(bitrate: Option<i32>, codec: Option<&str>) -> &'static [i32] {
+    let Some(bitrate) = bitrate.filter(|bitrate| *bitrate > 0) else {
+        return &QUALITIES;
+    };
+    let mut bitrate = f64::from(bitrate);
+    // The server converts to H.264, which needs more than these for the same picture.
+    if matches!(codec, Some("hevc" | "av1" | "vp9")) && bitrate <= 20e6 {
+        bitrate *= 1.5;
+    }
+    let above = QUALITIES.partition_point(|quality| f64::from(*quality) > bitrate);
+    &QUALITIES[above.saturating_sub(1)..]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn qualities() {
+        let small = [1_500_000, 720_000, 420_000];
+        assert_eq!(qualities_for(Some(900_000), Some("av1")), small);
+        assert_eq!(qualities_for(Some(900_000), Some("h264")), small);
+        assert_eq!(qualities_for(Some(1_400_000), Some("h264")), small);
+        // Above 1.5 Mbps with the bonus
+        assert_eq!(qualities_for(Some(1_400_000), Some("av1"))[0], 3_000_000);
+        assert_eq!(qualities_for(Some(25_000_000), Some("hevc"))[0], 40_000_000);
+        assert_eq!(qualities_for(Some(300_000), None), [420_000]);
+        assert_eq!(qualities_for(Some(200_000_000), None), QUALITIES);
+        assert_eq!(qualities_for(None, None), QUALITIES);
+    }
+}

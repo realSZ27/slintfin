@@ -20,6 +20,13 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
+// Without this, Windows opens a console next to the app. Debug builds keep it.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+// First, for its macro.
+#[macro_use]
+mod log;
+
 // Not everything in there has a page yet (Quick Connect, for example).
 #[allow(dead_code, unused_imports)]
 mod jellyfin;
@@ -29,11 +36,13 @@ mod pages;
 mod session;
 mod settings;
 mod storage;
+mod units;
 
 // Generates `App`, `TrackInfo`, ... from the .slint files that build.rs compiles.
 slint::include_modules!();
 
 fn main() {
+    log::init();
     let mpv = mpv::create();
     let rt = tokio::runtime::Runtime::new().expect("failed to start tokio");
 
@@ -44,10 +53,10 @@ fn main() {
 
     if let Err(error) = mpv::install_renderer(&app, mpv) {
         match error {
-            slint::SetRenderingNotifierError::Unsupported => eprintln!(
-                "This example requires the use of the GL backend. Please run with the environment variable SLINT_BACKEND=GL set."
-            ),
-            other => eprintln!("could not set rendering notifier: {other:?}"),
+            slint::SetRenderingNotifierError::Unsupported => {
+                log!("Slintfin needs OpenGL, which isn't available.")
+            }
+            other => log!("could not set rendering notifier: {other:?}"),
         }
         std::process::exit(1);
     }

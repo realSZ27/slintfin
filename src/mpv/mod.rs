@@ -74,6 +74,10 @@ pub fn create() -> &'static Mpv {
         // until it's time to show them. That is Slint's thread, so everything
         // else would only move at the frame rate of the video.
         init.set_option("video-timing-offset", 0)?;
+        // Decode on the GPU where that is reliable, and on the CPU otherwise.
+        init.set_option("hwdec", "auto-safe")?;
+        // In percent. Same as `maximum` in ui/components/volume-bar.slint.
+        init.set_option("volume-max", 150)?;
         Ok(())
     })
     .expect("failed to create mpv instance");
@@ -102,7 +106,7 @@ pub fn set_buffer(mpv: &Mpv, size: i32) {
         ("demuxer-max-back-bytes", size / 4),
     ] {
         if let Err(e) = mpv.set_property(option, format!("{size}MiB")) {
-            eprintln!("setting {option} failed: {e}");
+            log!("setting {option} failed: {e}");
         }
     }
 }

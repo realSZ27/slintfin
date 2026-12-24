@@ -2,6 +2,8 @@
 
 use libmpv2::Mpv;
 
+use crate::units;
+
 /// A title, and labels with values.
 pub type Block = (&'static str, Vec<(&'static str, String)>);
 
@@ -9,7 +11,8 @@ pub type Block = (&'static str, Vec<(&'static str, String)>);
 pub fn stats(mpv: &Mpv) -> Vec<Block> {
     let text = |name: &str| mpv.get_property::<String>(name).ok();
     let number = |name: &str| mpv.get_property::<f64>(name).ok();
-    let bitrate = |name| number(name).filter(|bits| *bits > 0.0).map(megabits);
+    let bitrate = |name| number(name).filter(|bits| *bits > 0.0).map(units::bitrate);
+    let codec = |name| text(name).map(|name| units::codec(&name));
 
     let size = |width, height| {
         let (width, height) = (number(width)?, number(height)?);
@@ -27,7 +30,7 @@ pub fn stats(mpv: &Mpv) -> Vec<Block> {
     });
     let dropped = number("frame-drop-count").zip(number("decoder-frame-drop-count"));
     let video = vec![
-        ("Codec", text("video-codec")),
+        ("Codec", codec("current-tracks/video/codec")),
         ("Resolution", size("video-params/w", "video-params/h")),
         ("Shown at", size("osd-width", "osd-height")),
         (
@@ -45,7 +48,7 @@ pub fn stats(mpv: &Mpv) -> Vec<Block> {
 
     let sample_rate = number("audio-params/samplerate");
     let audio = vec![
-        ("Codec", text("audio-codec")),
+        ("Codec", codec("current-tracks/audio/codec")),
         ("Channels", text("audio-params/hr-channels")),
         ("Sample rate", sample_rate.map(|rate| format!("{rate} Hz"))),
         ("Bitrate", bitrate("audio-bitrate")),
@@ -67,7 +70,7 @@ pub fn stats(mpv: &Mpv) -> Vec<Block> {
         ("Memory", cache["total-bytes"].as_f64().map(megabytes)),
         (
             "Download",
-            number("cache-speed").map(|bytes| megabits(bytes * 8.0)),
+            number("cache-speed").map(|bytes| units::bitrate(bytes * 8.0)),
         ),
     ];
 
@@ -79,8 +82,4 @@ pub fn stats(mpv: &Mpv) -> Vec<Block> {
             (title, facts.collect())
         })
         .collect()
-}
-
-fn megabits(bits: f64) -> String {
-    format!("{:.1} Mbit/s", bits / 1e6)
 }

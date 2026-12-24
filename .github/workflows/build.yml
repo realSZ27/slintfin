@@ -1,0 +1,112 @@
+name: Build
+
+# Every push gets tested. A tag like v0.2.0 also makes a draft release, to look at
+# and publish by hand. "Run workflow" on the website only makes the packages.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install libmpv (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          .\packaging\get-libmpv.ps1
+          "$pwd\libs" >> $env:GITHUB_PATH
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Install libraries (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libmpv-dev libfontconfig-dev libssl-dev
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt -p slint-jellyfin --check
+      - run: cargo test --locked
+
+  windows:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: .\packaging\get-libmpv.ps1
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: cargo build --release --locked
+        env:
+          # The first is from .cargo/config.toml. The second makes it run without
+          # the Visual C++ Redistributable.
+          RUSTFLAGS: -C link-arg=/STACK:8000000 -C target-feature=+crt-static
+      - name: Pack
+        run: |
+          New-Item -ItemType Directory Slintfin | Out-Null
+          Copy-Item target\release\slint-jellyfin.exe Slintfin\Slintfin.exe
+          Copy-Item libs\libmpv-2.dll Slintfin
+          Copy-Item LICENSE Slintfin\LICENSE.txt
+          Copy-Item packaging\licenses Slintfin\licenses -Recurse
+          Copy-Item libs\mpv-version.txt Slintfin\licenses
+          Compress-Archive Slintfin Slintfin-windows-x86_64.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: Slintfin-windows-x86_64.zip
+          if-no-files-found: error
+
+  linux:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+    # Not a newer one: the AppImage needs a glibc at least as new as the one here.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libmpv-dev libfontconfig-dev libssl-dev \
+            xvfb xauth libegl1 libgl1 libgl1-mesa-dri libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2
+      - run: cargo build --release --locked
+      - run: sh packaging/appimage.sh
+      - name: Check that it starts
+        run: |
+          status=0
+          APPIMAGE_EXTRACT_AND_RUN=1 timeout 20 xvfb-run -a target/Slintfin-x86_64.AppImage || status=$?
+          cat ~/.local/share/slintfin/log.txt
+          # 124 means that it was still running when the time was up.
+          test "$status" = 124
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux
+          path: target/Slintfin-x86_64.AppImage
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [test, windows, linux]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: packages
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" packages/* --draft --verify-tag --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

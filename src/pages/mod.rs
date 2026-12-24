@@ -304,6 +304,7 @@ impl Ctx {
     }
 
     fn show_error(&self, message: &str) {
+        log!("error page: {message}");
         if let Some(app) = self.app() {
             app.global::<AppState>().set_error(message.into());
         }

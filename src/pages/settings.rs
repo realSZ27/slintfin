@@ -5,7 +5,7 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use super::{Ctx, Load, tracks};
 use crate::jellyfin::{Client, Result};
 use crate::settings::{Credits, QUALITIES, RememberTracks, Settings};
-use crate::{App, AppState, Page, SettingsState, mpv, storage};
+use crate::{App, AppState, Page, SettingsState, mpv, storage, units};
 
 /// In the order of the lists in `ui/pages/settings.slint`.
 const CREDITS: [Credits; 3] = [Credits::Both, Credits::NextEpisode, Credits::Skip];
@@ -18,7 +18,8 @@ const BUFFERS: [i32; 6] = [32, 64, 128, 256, 512, 1024];
 
 pub fn bind(app: &App, ctx: &Ctx) {
     let state = app.global::<SettingsState>();
-    let names = QUALITIES.iter().map(|(_, name)| SharedString::from(*name));
+    let names = QUALITIES.map(|limit| SharedString::from(units::bitrate(limit.into())));
+    let names = std::iter::once("Original".into()).chain(names);
     state.set_qualities(ModelRc::new(VecModel::from_iter(names)));
     let sizes = BUFFERS.map(|size| match size {
         1024.. => SharedString::from(format!("{} GB", size / 1024)),
@@ -68,13 +69,15 @@ pub fn change(ctx: &Ctx, change: impl FnOnce(&mut Settings)) {
 
 fn show(app: &App, settings: &Settings) {
     let state = app.global::<SettingsState>();
-    let quality = QUALITIES
-        .iter()
-        .position(|(limit, _)| *limit == settings.max_bitrate);
+    // The first one is "Original".
+    let quality = match settings.max_bitrate {
+        Some(limit) => index(&QUALITIES, &limit) + 1,
+        None => 0,
+    };
     state.set_autoplay(settings.autoplay);
     state.set_credits_index(index(&CREDITS, &settings.credits));
     state.set_remember_index(index(&REMEMBER, &settings.remember_tracks));
-    state.set_quality_index(quality.unwrap_or(0) as i32);
+    state.set_quality_index(quality);
     state.set_buffer_index(index(&BUFFERS, &settings.buffer));
 }
 
@@ -83,7 +86,8 @@ fn read(state: &SettingsState, settings: &mut Settings) {
     settings.autoplay = state.get_autoplay();
     settings.credits = CREDITS[state.get_credits_index() as usize];
     settings.remember_tracks = REMEMBER[state.get_remember_index() as usize];
-    settings.max_bitrate = QUALITIES[state.get_quality_index() as usize].0;
+    let quality = state.get_quality_index() as usize;
+    settings.max_bitrate = quality.checked_sub(1).map(|quality| QUALITIES[quality]);
     // A size that isn't in the list, from editing the file, shows as -1.
     if let Some(buffer) = BUFFERS.get(state.get_buffer_index() as usize) {
         settings.buffer = *buffer;

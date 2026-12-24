@@ -1,37 +1,84 @@
 import { PlayerState } from "../globals/player-state.slint";
 
-// Looks like the seek bar.
+// Looks like the seek bar. The part above 100% makes videos louder than they are,
+// and has another color. Neither scrolling nor dragging gets there by accident:
+// both stop at 100% first.
 export component VolumeBar inherits Rectangle {
-    property <float> level: clamp(PlayerState.video-volume / 100, 0, 1);
+    // Same as `volume-max` in src/mpv/mod.rs.
+    property <float> maximum: 150;
+    property <float> volume: PlayerState.video-volume;
+    property <length> handle: root.width * clamp(root.volume / root.maximum, 0, 1);
+    property <length> normal-width: root.width * 100 / root.maximum;
+    // Scrolling just arrived at 100%, and has to pause before it goes on.
+    property <bool> holding;
 
-    function set-from-mouse() {
-        PlayerState.set-volume(clamp(touch.mouse-x / root.width, 0, 1) * 100);
+    function set(volume: float) {
+        // Before mpv confirms it, so that fast scrolling adds up.
+        PlayerState.video-volume = clamp(volume, 0, root.maximum);
+        PlayerState.set-volume(PlayerState.video-volume);
     }
 
-    width: 100px;
+    function set-from-mouse() {
+        let volume = touch.mouse-x / root.width * root.maximum;
+        root.set(abs(volume - 100) < 5 ? 100 : volume);
+    }
+
+    function scroll(change: float) {
+        let volume = root.volume + change;
+        if (change > 0 && ((root.volume < 100 && volume >= 100) || (root.volume == 100 && root.holding))) {
+            root.set(100);
+            root.holding = true;
+            hold.restart();
+        } else {
+            root.set(volume);
+        }
+    }
+
+    width: 120px;
     accessible-role: slider;
     accessible-label: "Volume";
-    accessible-value: round(PlayerState.video-volume);
+    accessible-value: round(root.volume);
     accessible-value-minimum: 0;
-    accessible-value-maximum: 100;
-    accessible-action-increment => { PlayerState.set-volume(min(100, PlayerState.video-volume + 5)); }
-    accessible-action-decrement => { PlayerState.set-volume(max(0, PlayerState.video-volume - 5)); }
+    accessible-value-maximum: root.maximum;
+    accessible-action-increment => { root.set(root.volume + 5); }
+    accessible-action-decrement => { root.set(root.volume - 5); }
+
+    hold := Timer {
+        interval: 400ms;
+        running: root.holding;
+        triggered => { root.holding = false; }
+    }
 
     Rectangle {
         height: 4px;
         border-radius: 2px;
+        clip: true;
         background: #ffffff38;
 
         Rectangle {
             x: 0px;
-            width: parent.width * root.level;
-            border-radius: 2px;
+            width: min(root.handle, root.normal-width);
             background: #7c5cff;
+        }
+
+        Rectangle {
+            x: root.normal-width;
+            width: max(0px, root.handle - root.normal-width);
+            background: #ff9f43;
         }
     }
 
+    // Where 100% is
     Rectangle {
-        x: root.width * root.level - self.width / 2;
+        x: root.normal-width - self.width / 2;
+        width: 2px;
+        height: 10px;
+        border-radius: 1px;
+        background: #ffffff90;
+    }
+
+    Rectangle {
+        x: root.handle - self.width / 2;
         width: 12px;
         height: 12px;
         border-radius: 6px;
@@ -46,5 +93,17 @@ export component VolumeBar inherits Rectangle {
                 root.set-from-mouse();
             }
         }
+        // One step of a mouse wheel is 60px, for 5%.
+        scroll-event(event) => {
+            root.scroll(event.delta-y / 12px);
+            return accept;
+        }
+    }
+
+    if touch.has-hover || touch.pressed || root.volume > 100: Text {
+        x: root.width + 12px;
+        text: round(root.volume) + "%";
+        color: root.volume > 100 ? #ff9f43 : white;
+        font-size: 12px;
     }
 }

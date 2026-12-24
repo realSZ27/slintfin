@@ -9,7 +9,7 @@ use crate::jellyfin::{
     Children, Client, Details, ImageRef, Item, ItemKind, MediaPage, MediaSource, Person, Result,
     Stream, StreamKind, Tracks,
 };
-use crate::{App, AppState, Card, DetailsState, Fact, Link, MediaInfo, Page, locale};
+use crate::{App, AppState, Card, DetailsState, Fact, Link, MediaInfo, Page, locale, units};
 
 const MAX_CAST: usize = 30;
 /// Length of the rows with other episodes and similar titles.
@@ -353,7 +353,7 @@ fn media_info(source: &MediaSource) -> Vec<MediaInfo> {
         vec![
             fact("Container", source.container.clone()),
             fact("Size", source.size.map(file_size)),
-            fact("Bitrate", source.bitrate.map(bitrate)),
+            fact("Bitrate", source.bitrate.map(|b| units::bitrate(b.into()))),
         ],
     );
     let kinds = [StreamKind::Video, StreamKind::Audio, StreamKind::Subtitle];
@@ -374,7 +374,7 @@ fn media_info(source: &MediaSource) -> Vec<MediaInfo> {
         let facts = vec![
             fact("Title", Some(stream.title.clone())),
             fact("Language", stream.language.clone()),
-            fact("Codec", stream.codec.as_ref().map(|c| c.to_uppercase())),
+            fact("Codec", stream.codec.as_deref().map(units::codec)),
             fact("Profile", stream.profile.clone()),
             fact(
                 "Resolution",
@@ -391,7 +391,7 @@ fn media_info(source: &MediaSource) -> Vec<MediaInfo> {
                 "Sample rate",
                 stream.sample_rate.map(|rate| format!("{rate} Hz")),
             ),
-            fact("Bitrate", stream.bitrate.map(bitrate)),
+            fact("Bitrate", stream.bitrate.map(|b| units::bitrate(b.into()))),
             fact("Flags", (!flags.is_empty()).then(|| flags.join(", "))),
         ];
         block(title, facts)
@@ -409,7 +409,7 @@ async fn load_more_episodes(load: &Load, client: &Client, item: &Item) {
     };
     let episodes = match client.episodes(series, season).await {
         Ok(episodes) => episodes,
-        Err(e) => return eprintln!("could not load more episodes: {e}"),
+        Err(e) => return log!("could not load more episodes: {e}"),
     };
     let episodes = neighbors(episodes, item.id);
     let title = match &item.season_name {
@@ -445,7 +445,7 @@ async fn load_similar(load: &Load, client: &Client, item: &Item) {
     }
     let items = match client.similar(item.id, MAX_MORE as i32).await {
         Ok(items) => items,
-        Err(e) => return eprintln!("could not load similar titles: {e}"),
+        Err(e) => return log!("could not load similar titles: {e}"),
     };
     let jobs = cards::image_jobs(&items, false, 0, |app| {
         Some(app.global::<DetailsState>().get_similar())
@@ -543,13 +543,6 @@ fn file_size(bytes: i64) -> String {
     }
 }
 
-fn bitrate(bits: i32) -> String {
-    match bits as f64 / 1000.0 {
-        kilobits if kilobits < 1000.0 => format!("{kilobits:.0} kbit/s"),
-        kilobits => format!("{:.1} Mbit/s", kilobits / 1000.0),
-    }
-}
-
 /// "23.976 fps", but "25 fps"
 fn frame_rate(rate: f32) -> String {
     let rate = format!("{rate:.3}");
@@ -596,8 +589,6 @@ mod tests {
         assert_eq!(frame_rate(23.976025), "23.976 fps");
         assert_eq!(frame_rate(25.0), "25 fps");
         assert_eq!(frame_rate(100.0), "100 fps");
-        assert_eq!(bitrate(4_173_408), "4.2 Mbit/s");
-        assert_eq!(bitrate(128_000), "128 kbit/s");
         assert_eq!(file_size(3_759_350_236), "3.8 GB");
         let date = NaiveDate::from_ymd_opt(2005, 10, 8).unwrap();
         assert_eq!(long_date(date), "8 October 2005");

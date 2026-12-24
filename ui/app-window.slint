@@ -1,5 +1,6 @@
 import { Palette } from "std-widgets.slint";
 import { AppState, LoginState, Page } from "globals/app-state.slint";
+import { PlayerState } from "globals/player-state.slint";
 import { IconButton, Icons } from "components/icon-button.slint";
 import { Spinner } from "components/loading.slint";
 import { LoginPage } from "pages/login.slint";
@@ -25,6 +26,9 @@ export component App inherits Window {
     preferred-width: 900px;
     preferred-height: 500px;
     background: AppState.page == Page.player ? black : #121216;
+
+    property <bool> watching: AppState.page == Page.player && !PlayerState.paused;
+    changed watching => { PlayerState.keep-awake(root.watching); }
 
     // The pages are designed for a dark background.
     init => { Palette.color-scheme = ColorScheme.dark; }

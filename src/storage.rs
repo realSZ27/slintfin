@@ -1,4 +1,4 @@
-//! Files the app keeps between runs, as plain JSON in the platform's per-user
+//! Files the app keeps between runs, as plain JSON (and a log) in the platform's per-user
 //! data folder:
 //! * Windows: `%LOCALAPPDATA%\Slintfin\data\`
 //! * Linux: `~/.local/share/slintfin/`
@@ -17,7 +17,7 @@ pub const SETTINGS: &str = "settings.json";
 /// The audio and subtitles picked for each show.
 pub const TRACKS: &str = "tracks.json";
 
-fn path(name: &str) -> io::Result<PathBuf> {
+pub fn path(name: &str) -> io::Result<PathBuf> {
     ProjectDirs::from("", "", "Slintfin")
         .map(|dirs| dirs.data_local_dir().join(name))
         .ok_or_else(|| io::Error::other("no home directory"))
@@ -27,14 +27,14 @@ fn path(name: &str) -> io::Result<PathBuf> {
 pub fn load<T: DeserializeOwned>(name: &str) -> Option<T> {
     let json = fs::read(path(name).ok()?).ok()?;
     serde_json::from_slice(&json)
-        .inspect_err(|e| eprintln!("ignoring {name}: {e}"))
+        .inspect_err(|e| log!("ignoring {name}: {e}"))
         .ok()
 }
 
 /// Failing only means that the next start won't know about it.
 pub fn save<T: Serialize>(name: &str, value: &T) {
     if let Err(e) = write(name, value) {
-        eprintln!("could not save {name}: {e}");
+        log!("could not save {name}: {e}");
     }
 }
 
@@ -68,6 +68,6 @@ pub fn delete_session() {
     if let Err(e) = result
         && e.kind() != io::ErrorKind::NotFound
     {
-        eprintln!("could not delete the saved session: {e}");
+        log!("could not delete the saved session: {e}");
     }
 }

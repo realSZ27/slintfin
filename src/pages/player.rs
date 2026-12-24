@@ -2,10 +2,12 @@
 //! player page itself are handled in `src/mpv/`.
 
 use std::{
+    cell::RefCell,
     sync::{Arc, Mutex},
     time::Duration,
 };
 
+use keepawake::KeepAwake;
 use libmpv2::Mpv;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel, platform::WindowEvent};
 use tokio::task::{AbortHandle, JoinHandle};
@@ -13,12 +15,14 @@ use uuid::Uuid;
 
 use super::{Ctx, Load, details, preview, settings, tracks};
 use crate::jellyfin::{Client, Error, PlayMethod, Playback, Result, Stream, StreamKind, Tracks};
-use crate::settings::QUALITIES;
-use crate::{App, AppState, Fact, MediaInfo, Page, PlayerState, TrackInfo, mpv};
+use crate::settings::qualities_for;
+use crate::{App, AppState, Fact, MediaInfo, Page, PlayerState, TrackInfo, mpv, units};
 
 const REPORT_INTERVAL: Duration = Duration::from_secs(10);
 /// The id of "Off" in the list of subtitles; the others have their stream index.
 const NO_SUBTITLE: i32 = -1;
+/// The id of "Original" in the list of qualities; the others have their bitrate.
+const ORIGINAL: i32 = 0;
 
 /// The Jellyfin item in the player.
 pub struct Playing {
@@ -125,24 +129,43 @@ pub fn bind(app: &App, ctx: &Ctx) {
     });
     app.global::<PlayerState>().on_select_quality({
         let ctx = ctx.clone();
-        move |index| {
-            let Some((max_bitrate, _)) = QUALITIES.get(index as usize) else {
-                return;
-            };
+        move |id| {
+            let max_bitrate = (id != ORIGINAL).then_some(id);
             let playing = ctx.0.playing.lock().unwrap();
             let Some(tracks) = playing.as_ref().map(|p| p.playback.tracks.clone()) else {
                 return;
             };
             drop(playing);
             // Also for the next video, as on the settings page.
-            settings::change(&ctx, |settings| settings.max_bitrate = *max_bitrate);
-            switch_stream(&ctx, tracks, *max_bitrate);
+            settings::change(&ctx, |settings| settings.max_bitrate = max_bitrate);
+            switch_stream(&ctx, tracks, max_bitrate);
+        }
+    });
+    app.global::<PlayerState>().on_keep_awake({
+        // On Windows, this belongs to the thread, so it has to stay on this one.
+        let awake = RefCell::new(None);
+        move |watching| {
+            *awake.borrow_mut() = watching.then(keep_awake).flatten();
         }
     });
     app.global::<PlayerState>().on_refresh_stats({
         let ctx = ctx.clone();
         move || show_stats(&ctx)
     });
+}
+
+/// Keeps the screen on until the result is dropped.
+fn keep_awake() -> Option<KeepAwake> {
+    let awake = keepawake::Builder::default()
+        .display(true)
+        .idle(true)
+        .reason("Playing a video")
+        .app_name("Slintfin")
+        .app_reverse_domain("slintfin")
+        .create();
+    awake
+        .inspect_err(|e| log!("could not keep the screen on: {e}"))
+        .ok()
 }
 
 /// The user picked other tracks.
@@ -204,7 +227,7 @@ fn replace_stream(ctx: &Ctx, app: &App, playback: Playback) {
     let old_playback = old.playback.clone();
     ctx.rt().spawn(async move {
         if let Err(e) = old_playback.stop_transcode().await {
-            eprintln!("could not stop the transcode: {e}");
+            log!("could not stop the transcode: {e}");
         }
     });
     if start(ctx, &playback.play_request(position)) {
@@ -239,18 +262,27 @@ fn show_tracks(app: &App, playback: &Playback) {
     state.set_subtitle_tracks(model(subtitles));
     state.set_current_subtitle_id(playback.tracks.subtitle.unwrap_or(NO_SUBTITLE));
 
-    // A limit above the bitrate of the file would change nothing.
-    let bitrate = playback.source.bitrate.unwrap_or(i32::MAX);
-    let qualities = QUALITIES.iter().enumerate().filter(|(_, (limit, _))| {
-        limit.is_none_or(|limit| playback.can_transcode && limit < bitrate)
-    });
-    let qualities = qualities.map(|(i, (_, name))| entry(i as i32, (*name).into()));
+    let quality_name = |id| match id {
+        ORIGINAL => SharedString::from("Original"),
+        limit => units::bitrate(limit.into()).into(),
+    };
+    let video = playback.source.streams(StreamKind::Video).next();
+    let limits = match playback.can_transcode {
+        true => qualities_for(
+            video.and_then(|video| video.bitrate),
+            video.and_then(|video| video.codec.as_deref()),
+        ),
+        false => &[],
+    };
+    let qualities = [&[ORIGINAL], limits].concat().into_iter();
+    let qualities = qualities.map(|id| entry(id, quality_name(id)));
     state.set_qualities(model(qualities.collect()));
-    let limit = playback.max_bitrate.filter(|limit| *limit < bitrate);
-    let quality = QUALITIES.iter().position(|(other, _)| *other == limit);
-    let quality = quality.unwrap_or(0);
-    state.set_current_quality(quality as i32);
-    state.set_quality_name(QUALITIES[quality].1.into());
+    // A limit above all of these, from the settings, changes nothing.
+    let limit = playback.max_bitrate;
+    let limit = limit.filter(|limit| limits.first().is_some_and(|first| limit <= first));
+    let quality = limit.unwrap_or(ORIGINAL);
+    state.set_current_quality(quality);
+    state.set_quality_name(quality_name(quality));
     state.set_can_transcode(playback.can_transcode);
 }
 
@@ -261,8 +293,8 @@ fn show_stats(ctx: &Ctx) {
         return;
     };
     let method = match playback.method {
-        PlayMethod::Transcode => "Converted by the server",
-        _ => "Original file",
+        PlayMethod::Transcode => "Transcoding",
+        _ => "Direct playing",
     };
     let mut blocks = mpv::stats(ctx.0.mpv);
     blocks.insert(0, ("Stream", vec![("Playing", method.to_string())]));
@@ -341,7 +373,7 @@ fn start(ctx: &Ctx, request: &mpv::PlayRequest) -> bool {
 async fn report(mpv: &'static Mpv, playback: Playback, position: Arc<Mutex<Duration>>) {
     let started = *position.lock().unwrap();
     if let Err(e) = playback.report_started(started).await {
-        eprintln!("could not report playback start: {e}");
+        log!("could not report playback start: {e}");
     }
     loop {
         tokio::time::sleep(REPORT_INTERVAL).await;
@@ -354,7 +386,7 @@ async fn report(mpv: &'static Mpv, playback: Playback, position: Arc<Mutex<Durat
             .get_property::<String>("pause")
             .is_ok_and(|p| p == "yes");
         if let Err(e) = playback.report_progress(now, paused).await {
-            eprintln!("could not report playback progress: {e}");
+            log!("could not report playback progress: {e}");
         }
     }
 }
@@ -373,7 +405,7 @@ impl Ctx {
         }
         let position = mpv_position(self.0.mpv);
         if let Err(e) = self.0.mpv.command("stop", &[]) {
-            eprintln!("stop failed: {e}");
+            log!("stop failed: {e}");
         }
         self.0.rt.spawn(async move {
             let Some(playing) = playing else { return };
@@ -384,7 +416,7 @@ impl Ctx {
                 _ => position,
             };
             if let Err(e) = playing.playback.report_stopped(position).await {
-                eprintln!("could not report playback stop: {e}");
+                log!("could not report playback stop: {e}");
             }
         })
     }

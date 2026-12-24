@@ -121,7 +121,7 @@ export component SettingsPage inherits Rectangle {
 
                 Setting {
                     name: "Quality";
-                    description: SettingsState.can-transcode ? "The server converts videos with a higher bitrate, to a resolution that fits. Changing it in the player changes it here, too." : "The server doesn't let your account convert videos, so you always get the original.";
+                    description: SettingsState.can-transcode ? "The server transcodes videos with a higher bitrate, to a resolution that fits. Changing it in the player changes it here, too." : "The server doesn't let your account transcode videos, so you always get the original.";
 
                     Choice {
                         accessible-label: "Quality";

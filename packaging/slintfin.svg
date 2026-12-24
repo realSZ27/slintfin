@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg
+   width="72"
+   height="72"
+   viewBox="0 0 72 72"
+   fill="none"
+   version="1.1"
+   id="svg5"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <g
+     clip-path="url(#clip0_2138_3705)"
+     id="g2">
+    <path
+       d="m 27.876723,30.602184 c 3.1157,-1.5517 22.388382,8.660291 21.5702,11.7883 1.327945,3.183745 -18.4885,13.3229 -21.5702,11.7883 -3.0817,-1.5346 -2.392523,-21.036658 0,-23.5766 z"
+       fill="url(#paint0_linear_2138_3705)"
+       id="path1"
+       style="fill:url(#paint0_linear_2138_3705)" />
+    <path
+       fill-rule="evenodd"
+       clip-rule="evenodd"
+       d="M 0.481861,64.9951 C -4.19479,55.6047 26.4765,0 36,0 c 9.5328,0 40.153,55.713 35.5274,64.9951 -4.6256,9.2822 -66.36888,9.3905 -71.045539,0 z M 12.7358,56.847 c 3.0647,6.1525 43.5178,6.0844 46.5485,0 3.0306,-6.086 -17.0328,-42.5865 -23.275,-42.5865 -6.2423,0 -26.33812,36.4339 -23.2735,42.5865 z"
+       fill="url(#paint1_linear_2138_3705)"
+       id="path2"
+       style="fill:url(#paint1_linear_2138_3705)" />
+  </g>
+  <defs
+     id="defs5">
+    <linearGradient
+       id="paint0_linear_2138_3705"
+       x1="11.9999"
+       y1="30.000601"
+       x2="71.998901"
+       y2="63.002399"
+       gradientUnits="userSpaceOnUse"
+       gradientTransform="rotate(90,35.322119,41.712703)">
+      <stop
+         stop-color="#AA5CC3"
+         id="stop2" />
+      <stop
+         offset="1"
+         stop-color="#00A4DC"
+         id="stop3" />
+    </linearGradient>
+    <linearGradient
+       id="paint1_linear_2138_3705"
+       x1="12"
+       y1="29.999201"
+       x2="71.999001"
+       y2="63.000999"
+       gradientUnits="userSpaceOnUse">
+      <stop
+         stop-color="#AA5CC3"
+         id="stop4" />
+      <stop
+         offset="1"
+         stop-color="#00A4DC"
+         id="stop5" />
+    </linearGradient>
+    <clipPath
+       id="clip0_2138_3705">
+      <rect
+         width="72"
+         height="72"
+         fill="#ffffff"
+         id="rect5"
+         x="0"
+         y="0" />
+    </clipPath>
+  </defs>
+</svg>

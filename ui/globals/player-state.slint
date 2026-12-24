@@ -32,7 +32,7 @@ export global PlayerState {
     in property <string> video-title;
     in property <float> video-duration;
     in-out property <float> video-position;
-    in-out property <float> video-volume;
+    in-out property <float> video-volume;   // in percent, can be above 100
     in property <float> playback-speed;
     in property <bool> paused;
     in property <bool> muted;
@@ -42,7 +42,7 @@ export global PlayerState {
     in property <[TrackInfo]> subtitle-tracks;   // includes "Off"
     in property <int> current-audio-id;
     in property <int> current-subtitle-id;
-    in property <[TrackInfo]> qualities;
+    in property <[TrackInfo]> qualities;   // the ids are bitrates, or 0
     in property <int> current-quality;
     in property <string> quality-name;
     in property <bool> can-transcode;   // or else there is only one quality
@@ -82,7 +82,9 @@ export global PlayerState {
     callback set-speed(float);
     callback select-quality(int);
     callback set-subtitle-delay(float);
+    callback type-subtitle-delay(string);   // ignores what isn't a number
     callback set-aspect(AspectRatio);
     callback refresh-stats();
+    callback keep-awake(bool);   // whether the screen has to stay on
 }
 

@@ -20,7 +20,7 @@ pub async fn load_picture(load: &Load, client: &Client) {
     let file = match client.user_image().await {
         Ok(Some(file)) => file,
         Ok(None) => return,
-        Err(e) => return eprintln!("could not load the profile picture: {e}"),
+        Err(e) => return log!("could not load the profile picture: {e}"),
     };
     images::show_file(load, &file, |app, image| {
         app.global::<ProfileState>().set_picture(image);

@@ -33,7 +33,7 @@ pub fn install_renderer(
                 let mut new_renderer = match Renderer::new(mpv, context, get_proc_address) {
                     Ok(r) => r,
                     Err(e) => {
-                        eprintln!("failed to create mpv render context: {e}");
+                        log!("failed to create mpv render context: {e}");
                         return;
                     }
                 };
@@ -174,7 +174,7 @@ impl Renderer {
                     self.texture.height as i32,
                     false,
                 ) {
-                    eprintln!("mpv render error: {e}");
+                    log!("mpv render error: {e}");
                 }
             });
 

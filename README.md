@@ -1,10 +1,41 @@
+# Slintfin
+
+A [Jellyfin](https://jellyfin.org) client for the desktop, made with Rust,
+[Slint](https://slint.dev) and [mpv](https://mpv.io).
+
 # Building
 
-## Windows 
-1. Download the [mpv-dev-x86_64 package](https://sourceforge.net/projects/mpv-player-windows/files/libmpv/) 
-2. Copy libmpv-2.dll into libs\
-3. In an x64 Native Tools prompt run:
-  ```bat
-  cd libs
-  lib /def:mpv.def /name:libmpv-2.dll /out:mpv.lib /MACHINE:X64
-  ```
+## Windows
+Install Rust and the Visual Studio C++ build tools. Then download libmpv into `libs\`
+and build:
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging\get-libmpv.ps1
+cargo build --release
+```
+To run it, `libmpv-2.dll` has to be next to the `.exe` or in the `PATH`.
+
+## Linux
+Install Rust and the development packages of libmpv (2.0 or newer), fontconfig and
+OpenSSL. On Ubuntu 24.04 or Debian 12, or newer:
+```sh
+sudo apt install build-essential pkg-config libmpv-dev libfontconfig-dev libssl-dev
+cargo build --release
+```
+`sh packaging/appimage.sh` then makes an AppImage of it in `target/`.
+
+## Releases
+Push a tag like `v0.2.0`. GitHub Actions then builds a zip for Windows and an AppImage,
+and adds them to a draft release. The version in `Cargo.toml` should be the same.
+
+# Finding problems
+Errors are written to `log.txt`, next to the settings. The log from the run before is
+`log.old.txt`.
+- Windows: `%LOCALAPPDATA%\Slintfin\data\`
+- Linux: `~/.local/share/slintfin/`
+- macOS: `~/Library/Application Support/Slintfin/`
+
+# License
+Slintfin is under the [MIT license](LICENSE). The downloads also contain software under
+other licenses, see [packaging/licenses](packaging/licenses/README.txt).
+
+[![Made with Slint](https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png)](https://slint.dev)

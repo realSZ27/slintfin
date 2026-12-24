@@ -49,7 +49,7 @@ fn cached_ranges(state: &str) -> Vec<TimeRange> {
 
 fn run_event_loop(client: Mpv, app_weak: slint::Weak<App>) {
     if let Err(e) = client.disable_deprecated_events() {
-        eprintln!("mpv: disable_deprecated_events failed: {e}");
+        log!("mpv: disable_deprecated_events failed: {e}");
     }
     for (id, (name, format)) in [
         ("duration", Format::Double),
@@ -66,7 +66,7 @@ fn run_event_loop(client: Mpv, app_weak: slint::Weak<App>) {
     .enumerate()
     {
         if let Err(e) = client.observe_property(name, format, id as u64 + 1) {
-            eprintln!("mpv: failed to observe {name}: {e}");
+            log!("mpv: failed to observe {name}: {e}");
         }
     }
 
@@ -163,7 +163,7 @@ fn run_event_loop(client: Mpv, app_weak: slint::Weak<App>) {
             }
             // A file failed to load; no other event we use carries an mpv error.
             Some(Err(e @ Error::Raw(_))) => push_ended(&app_weak, e.to_string()),
-            Some(Err(e)) => eprintln!("mpv event error: {e}"),
+            Some(Err(e)) => log!("mpv event error: {e}"),
 
             Some(Ok(_)) | None => {}
         }
