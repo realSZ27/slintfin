@@ -1,0 +1,66 @@
+import { PlayerState } from "../globals/player-state.slint";
+import { IconButton, Icons } from "icon-button.slint";
+
+// Technical details about what is playing.
+export component PlaybackInfo inherits Rectangle {
+    width: 380px;
+    height: content.preferred-height;
+    border-radius: 8px;
+    background: #101014d0;
+
+    init => { PlayerState.refresh-stats(); }
+
+    Timer {
+        interval: 1s;
+        running: true;
+        triggered => { PlayerState.refresh-stats(); }
+    }
+
+    // Swallows clicks, so they don't pause.
+    TouchArea { }
+
+    content := VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+
+        for block in PlayerState.stats: VerticalLayout {
+            spacing: 2px;
+
+            Text {
+                text: block.title;
+                color: white;
+                font-size: 12px;
+                font-weight: 700;
+            }
+
+            for fact in block.facts: HorizontalLayout {
+                spacing: 8px;
+
+                Text {
+                    width: 100px;
+                    text: fact.label;
+                    color: #a0a0b0;
+                    font-size: 12px;
+                }
+
+                Text {
+                    horizontal-stretch: 1;
+                    text: fact.value;
+                    color: white;
+                    font-size: 12px;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+
+    IconButton {
+        x: parent.width - self.width - 4px;
+        y: 4px;
+        width: 28px;
+        height: 28px;
+        icon: Icons.close;
+        label: "Hide playback info";
+        clicked => { PlayerState.show-stats = false; }
+    }
+}

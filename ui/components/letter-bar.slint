@@ -1,0 +1,41 @@
+// Filters a list by first letter. Clicking the selected letter shows everything.
+export component LetterBar inherits Rectangle {
+    in-out property <string> selected;
+    callback changed();
+
+    property <[string]> letters: ["#", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z"];
+    property <length> step: min(24px, root.height / root.letters.length);
+
+    width: 28px;
+
+    for letter[i] in root.letters: Rectangle {
+        property <bool> is-selected: letter == root.selected;
+
+        function toggle() {
+            root.selected = self.is-selected ? "" : letter;
+            root.changed();
+        }
+
+        y: (root.height - root.letters.length * root.step) / 2 + i * root.step;
+        height: root.step;
+        border-radius: 4px;
+        background: self.is-selected ? #7c5cff : touch.has-hover ? #ffffff28 : transparent;
+        accessible-role: button;
+        accessible-label: letter == "#" ? "Digits and symbols" : letter;
+        accessible-checkable: true;
+        accessible-checked: self.is-selected;
+        accessible-action-default => { self.toggle(); }
+
+        Text {
+            text: letter;
+            color: parent.is-selected || touch.has-hover ? white : #a0a0b0;
+            font-size: min(13px, root.step * 0.75);
+            font-weight: 600;
+        }
+
+        touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { parent.toggle(); }
+        }
+    }
+}

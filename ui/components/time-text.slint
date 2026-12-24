@@ -1,0 +1,13 @@
+// A time in a video, such as 1:02:03.
+export component TimeText inherits Text {
+    in property <float> seconds;
+
+    property <int> total: max(0, floor(root.seconds));
+    property <int> h: floor(root.total / 3600);
+    property <int> m: floor(mod(root.total, 3600) / 60);
+    property <int> s: mod(root.total, 60);
+
+    text: (h > 0 ? h + ":" + (m < 10 ? "0" : "") : "") + m + ":" + (s < 10 ? "0" : "") + s;
+    color: white;
+    vertical-alignment: center;
+}

@@ -1,0 +1,50 @@
+import { PlayerState } from "../globals/player-state.slint";
+
+// Looks like the seek bar.
+export component VolumeBar inherits Rectangle {
+    property <float> level: clamp(PlayerState.video-volume / 100, 0, 1);
+
+    function set-from-mouse() {
+        PlayerState.set-volume(clamp(touch.mouse-x / root.width, 0, 1) * 100);
+    }
+
+    width: 100px;
+    accessible-role: slider;
+    accessible-label: "Volume";
+    accessible-value: round(PlayerState.video-volume);
+    accessible-value-minimum: 0;
+    accessible-value-maximum: 100;
+    accessible-action-increment => { PlayerState.set-volume(min(100, PlayerState.video-volume + 5)); }
+    accessible-action-decrement => { PlayerState.set-volume(max(0, PlayerState.video-volume - 5)); }
+
+    Rectangle {
+        height: 4px;
+        border-radius: 2px;
+        background: #ffffff38;
+
+        Rectangle {
+            x: 0px;
+            width: parent.width * root.level;
+            border-radius: 2px;
+            background: #7c5cff;
+        }
+    }
+
+    Rectangle {
+        x: root.width * root.level - self.width / 2;
+        width: 12px;
+        height: 12px;
+        border-radius: 6px;
+        background: white;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        moved => { root.set-from-mouse(); }
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                root.set-from-mouse();
+            }
+        }
+    }
+}

@@ -1,28 +1,30 @@
-import { Slider } from "std-widgets.slint";
 import { AppState } from "../globals/app-state.slint";
 import { PlayerState } from "../globals/player-state.slint";
-import { IconButton, Icons } from "../components/icon-button.slint";
+import { ActionButton, IconButton, Icons } from "../components/icon-button.slint";
 import { Spinner } from "../components/loading.slint";
+import { NextEpisodeCard } from "../components/next-episode.slint";
+import { PlaybackInfo } from "../components/playback-info.slint";
+import { PlayerSettings } from "../components/player-settings.slint";
+import { SeekBar } from "../components/seek-bar.slint";
+import { TimeText } from "../components/time-text.slint";
 import { TrackMenu } from "../components/track-menu.slint";
-
-component Time inherits Text {
-    in property <float> seconds;
-
-    property <int> total: max(0, floor(root.seconds));
-    property <int> h: floor(root.total / 3600);
-    property <int> m: floor(mod(root.total, 3600) / 60);
-    property <int> s: mod(root.total, 60);
-
-    text: (h > 0 ? h + ":" + (m < 10 ? "0" : "") : "") + m + ":" + (s < 10 ? "0" : "") + s;
-    color: white;
-    vertical-alignment: center;
-}
+import { VolumeBar } from "../components/volume-bar.slint";
 
 export component Player inherits Rectangle {
     // The controls hide after a while without mouse movement.
     property <bool> active: true;
     property <bool> menu-open;
-    property <bool> show-controls: root.active || root.menu-open || PlayerState.paused;
+    property <bool> settings-open;
+    property <bool> show-controls: root.active || root.menu-open || root.settings-open || PlayerState.paused || seek-bar.dragging;
+
+    property <bool> next-episode-hidden;
+    property <bool> offer-next-episode: PlayerState.next-episode.id != "" && !root.next-episode-hidden
+        && PlayerState.video-position >= PlayerState.next-episode-time.start
+        && PlayerState.video-position < PlayerState.next-episode-time.end;
+
+    // The page stays when the next episode starts.
+    property <string> next-episode-id: PlayerState.next-episode.id;
+    changed next-episode-id => { root.next-episode-hidden = false; }
 
     function wake() {
         root.active = true;
@@ -55,12 +57,18 @@ export component Player inherits Rectangle {
                 PlayerState.skip(-10);
             } else if (event.text == Key.RightArrow) {
                 PlayerState.skip(10);
+            } else if (event.text == "s") {
+                PlayerState.skip-segment();
+            } else if (event.text == "n" && root.offer-next-episode) {
+                PlayerState.play-next-episode();
             } else if (event.text == "f") {
                 PlayerState.toggle-fullscreen();
             } else if (event.text == "m") {
                 PlayerState.toggle-mute();
             } else if (event.text == Key.Escape) {
-                if (PlayerState.fullscreen) {
+                if (root.settings-open) {
+                    root.settings-open = false;
+                } else if (PlayerState.fullscreen) {
                     PlayerState.toggle-fullscreen();
                 } else {
                     AppState.back();
@@ -84,6 +92,65 @@ export component Player inherits Rectangle {
             double-clicked => { PlayerState.toggle-fullscreen(); }
 
             if PlayerState.loading: Spinner { }
+
+            // Below the controls, so that the thumbnails cover it.
+            for segment in PlayerState.segments: Rectangle {
+                property <float> elapsed: PlayerState.video-position - segment.start;
+
+                x: parent.width - self.width - 16px;
+                y: parent.height - self.height - 92px;
+                width: skip.preferred-width;
+                height: 40px;
+
+                // Without the controls, only for the first few seconds.
+                visible: !root.offer-next-episode && self.elapsed >= 0 && PlayerState.video-position < segment.end
+                    && (controls.visible || self.elapsed < 8);
+
+                Rectangle {
+                    border-radius: 6px;
+                    background: #000000b0;
+                }
+
+                skip := ActionButton {
+                    icon: Icons.skip;
+                    text: "Skip " + segment.label;
+                    clicked => { PlayerState.skip-segment(); }
+                }
+            }
+
+            if root.offer-next-episode: NextEpisodeCard {
+                x: parent.width - self.width - 16px;
+                y: parent.height - self.height - 92px;
+                can-skip-credits: PlayerState.video-position < PlayerState.next-episode-time.credits-end;
+                hide => { root.next-episode-hidden = true; }
+            }
+
+            if PlayerState.show-stats: PlaybackInfo {
+                x: 16px;
+                y: 60px;
+            }
+
+            if PlayerState.message != "": Rectangle {
+                y: 72px;
+                width: min(parent.width - 32px, message.preferred-width + 32px);
+                height: message.preferred-height + 20px;
+                border-radius: 6px;
+                background: #18181ef0;
+
+                message := Text {
+                    width: parent.width - 32px;
+                    text: PlayerState.message;
+                    color: white;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+
+                Timer {
+                    interval: 5s;
+                    running: true;
+                    triggered => { PlayerState.message = ""; }
+                }
+            }
 
             controls := Rectangle {
                 width: 100%;
@@ -136,7 +203,7 @@ export component Player inherits Rectangle {
 
                 Rectangle {
                     y: parent.height - self.height;
-                    height: 88px;
+                    height: 76px;
 
                     // Swallows clicks between the controls, so they don't pause.
                     TouchArea { }
@@ -150,17 +217,23 @@ export component Player inherits Rectangle {
                             padding-right: 8px;
                             spacing: 12px;
 
-                            Time { seconds: PlayerState.video-position; }
+                            // The bar needs its width to know this time, so the width
+                            // must not depend on this text. Setting `x` ensures that.
+                            Rectangle {
+                                width: end-time.preferred-width;
 
-                            Slider {
-                                horizontal-stretch: 1;
-                                minimum: 0;
-                                maximum: max(1, PlayerState.video-duration);
-                                value <=> PlayerState.video-position;
-                                changed(value) => { PlayerState.seek(value); }
+                                TimeText {
+                                    x: 0px;
+                                    width: 100%;
+                                    height: 100%;
+                                    horizontal-alignment: right;
+                                    seconds: seek-bar.shown;
+                                }
                             }
 
-                            Time { seconds: PlayerState.video-duration; }
+                            seek-bar := SeekBar { }
+
+                            end-time := TimeText { seconds: PlayerState.video-duration; }
                         }
 
                         HorizontalLayout {
@@ -191,33 +264,11 @@ export component Player inherits Rectangle {
                                 clicked => { PlayerState.toggle-mute(); }
                             }
 
-                            Slider {
-                                width: 100px;
-                                minimum: 0;
-                                maximum: 100;
-                                value <=> PlayerState.video-volume;
-                                changed(value) => { PlayerState.set-volume(value); }
-                            }
+                            Rectangle { width: 4px; }
+
+                            VolumeBar { }
 
                             Rectangle { horizontal-stretch: 1; }
-
-                            speed := TrackMenu {
-                                text: PlayerState.playback-speed + "×";
-                                label: "Speed";
-                                menu-width: 110px;
-                                // The ids are percentages.
-                                tracks: [
-                                    { id: 50, label: "0.5×" },
-                                    { id: 75, label: "0.75×" },
-                                    { id: 100, label: "1×" },
-                                    { id: 125, label: "1.25×" },
-                                    { id: 150, label: "1.5×" },
-                                    { id: 200, label: "2×" },
-                                ];
-                                current-id: round(PlayerState.playback-speed * 100);
-                                selected(id) => { PlayerState.set-speed(id / 100); }
-                                changed is-open => { root.menu-open = self.is-open; root.wake(); }
-                            }
 
                             TrackMenu {
                                 icon: Icons.audio;
@@ -238,12 +289,35 @@ export component Player inherits Rectangle {
                             }
 
                             IconButton {
+                                icon: Icons.settings;
+                                label: "Player settings";
+                                active: root.settings-open;
+                                clicked => { root.settings-open = true; }
+                            }
+
+                            IconButton {
                                 icon: PlayerState.fullscreen ? Icons.exit-fullscreen : Icons.fullscreen;
                                 label: PlayerState.fullscreen ? "Exit full screen" : "Full screen";
                                 clicked => { PlayerState.toggle-fullscreen(); }
                             }
                         }
                     }
+                }
+            }
+
+            if root.settings-open: Rectangle {
+                width: 100%;
+                height: 100%;
+
+                // A click anywhere else closes the menu.
+                TouchArea {
+                    clicked => { root.settings-open = false; }
+                }
+
+                PlayerSettings {
+                    x: parent.width - self.width - 8px;
+                    y: parent.height - self.height - 56px;
+                    close => { root.settings-open = false; }
                 }
             }
         }

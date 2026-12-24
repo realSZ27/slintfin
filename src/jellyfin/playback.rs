@@ -1,6 +1,6 @@
 //! Getting a stream for mpv, and telling the server how playback is going.
 
-use std::time::Duration;
+use std::{collections::HashMap, time::Duration};
 
 use jellyfin_api::{
     apis::{media_info_api, session_api, urlencode},
@@ -8,8 +8,10 @@ use jellyfin_api::{
 };
 use uuid::Uuid;
 
-use super::{Client, Error, Item, PlayMethod, Result, models::to_ticks};
-use crate::mpv::{ExternalSubtitle, PlayRequest};
+use super::{
+    Client, Error, Item, MediaSource, PlayMethod, Result, StreamKind, Trickplay, models::to_ticks,
+};
+use crate::mpv::{ExternalSubtitle, PlayRequest, Subtitle};
 
 /// The server assumes a low limit when none is given, and would transcode
 /// anything above it.
@@ -35,20 +37,37 @@ pub struct Playback {
     pub method: PlayMethod,
     /// Contains the access token, so keep it out of logs.
     pub url: String,
-    subtitles: Vec<ExternalSubtitle>,
-    audio_track: Option<usize>,
-    subtitle_track: Option<usize>,
-    media_source_id: Option<String>,
+    /// The file, and which streams of it are playing.
+    pub source: MediaSource,
+    pub tracks: Tracks,
+    /// The limit that applies, in bits per second.
+    pub max_bitrate: Option<i32>,
+    /// Whether the server would accept a limit.
+    pub can_transcode: bool,
+    /// By stream index.
+    subtitle_files: HashMap<i32, ExternalSubtitle>,
+    /// `None` if the server has made no thumbnails.
+    pub trickplay: Option<Trickplay>,
     play_session_id: Option<String>,
 }
 
 impl Client {
     /// Asks the server how to play a movie or episode: the original file if
     /// possible, otherwise a transcode. Without `tracks`, the server picks them
-    /// from the user's language settings.
-    pub async fn playback(&self, item_id: Uuid, tracks: Option<&Tracks>) -> Result<Playback> {
-        let (item, info) =
-            tokio::try_join!(self.item(item_id), self.playback_info(item_id, tracks))?;
+    /// from the user's language settings. `max_bitrate` is in bits per second, and
+    /// ignored if the user may not transcode.
+    pub async fn playback(
+        &self,
+        item_id: Uuid,
+        tracks: Option<&Tracks>,
+        max_bitrate: Option<i32>,
+    ) -> Result<Playback> {
+        let can_transcode = self.user().await?.can_transcode;
+        let max_bitrate = max_bitrate.filter(|_| can_transcode);
+        let (mut item, info) = tokio::try_join!(
+            self.item_dto(item_id),
+            self.playback_info(item_id, tracks, max_bitrate),
+        )?;
         if info.error_code.flatten().is_some() {
             return Err(Error::NotPlayable);
         }
@@ -74,21 +93,25 @@ impl Client {
         };
         let (method, url) = self.stream_url(item_id, &source, play_session_id.as_deref())?;
 
-        // A transcode has only the chosen audio, and its subtitles are separate.
-        let track = |index: Option<i32>, kind| match method {
-            PlayMethod::Transcode => None,
-            _ => mpv_track(&source, index?, kind),
-        };
+        let trickplay = (item.trickplay.take().flatten())
+            .zip(source.id.as_ref().and_then(Option::as_ref))
+            .and_then(|(trickplay, id)| Trickplay::from_dto(item_id, id, trickplay));
 
         Ok(Playback {
             client: self.clone(),
-            item,
+            item: Item::from_dto(item)?,
             method,
             url,
-            subtitles: self.external_subtitles(&source, method, subtitle),
-            audio_track: track(audio, dto::MediaStreamType::Audio),
-            subtitle_track: track(subtitle, dto::MediaStreamType::Subtitle),
-            media_source_id: source.id.flatten(),
+            subtitle_files: self.subtitle_files(&source, method),
+            tracks: Tracks {
+                source: source.id.clone().flatten(),
+                audio,
+                subtitle,
+            },
+            source: MediaSource::from_dto(source),
+            max_bitrate,
+            can_transcode,
+            trickplay,
             play_session_id,
         })
     }
@@ -97,10 +120,11 @@ impl Client {
         &self,
         item_id: Uuid,
         tracks: Option<&Tracks>,
+        max_bitrate: Option<i32>,
     ) -> Result<dto::PlaybackInfoResponse> {
         let body = dto::PlaybackInfoDto {
             user_id: Some(Some(self.session().user_id)),
-            max_streaming_bitrate: Some(Some(MAX_BITRATE)),
+            max_streaming_bitrate: Some(Some(max_bitrate.unwrap_or(MAX_BITRATE))),
             media_source_id: tracks.map(|tracks| tracks.source.clone()),
             audio_stream_index: tracks.map(|tracks| tracks.audio),
             // -1 is "off"; without a value, the server would pick one.
@@ -130,12 +154,11 @@ impl Client {
     }
 
     /// Subtitles that are not part of the stream, and need their own download.
-    pub(super) fn external_subtitles(
+    pub(super) fn subtitle_files(
         &self,
         source: &dto::MediaSourceInfo,
         method: PlayMethod,
-        selected: Option<i32>,
-    ) -> Vec<ExternalSubtitle> {
+    ) -> HashMap<i32, ExternalSubtitle> {
         let streams = source.media_streams.iter().flatten().flatten();
         streams
             .filter(|stream| stream.r#type == Some(dto::MediaStreamType::Subtitle))
@@ -148,13 +171,13 @@ impl Client {
                     // Relative to the server, and already includes the token.
                     _ => format!("{}{url}", self.config.base_path),
                 };
-                Some(ExternalSubtitle {
+                let subtitle = ExternalSubtitle {
                     url,
                     title: (stream.title.clone().flatten())
                         .unwrap_or_else(|| "External".to_string()),
                     language: stream.language.clone().flatten().unwrap_or_default(),
-                    select: stream.index.is_some() && stream.index == selected,
-                })
+                };
+                Some((stream.index?, subtitle))
             })
             .collect()
     }
@@ -190,15 +213,11 @@ impl Client {
 
 /// The number mpv gives to the stream with this index. mpv counts each kind on its
 /// own, starting at 1, and doesn't know about streams outside of the file.
-pub(super) fn mpv_track(
-    source: &dto::MediaSourceInfo,
-    index: i32,
-    kind: dto::MediaStreamType,
-) -> Option<usize> {
-    let streams = source.media_streams.iter().flatten().flatten();
-    let mut indexes: Vec<_> = streams
-        .filter(|stream| stream.r#type == Some(kind) && stream.is_external != Some(true))
-        .filter_map(|stream| stream.index)
+pub(super) fn mpv_track(source: &MediaSource, index: i32, kind: StreamKind) -> Option<usize> {
+    let mut indexes: Vec<_> = source
+        .streams(kind)
+        .filter(|stream| !stream.external)
+        .map(|stream| stream.index)
         .collect();
     indexes.sort_unstable();
     Some(indexes.iter().position(|other| *other == index)? + 1)
@@ -213,20 +232,74 @@ impl Playback {
     /// What to give to `mpv::play`. Pass [`Playback::resume_position`] to resume,
     /// or `Duration::ZERO` to start over.
     pub fn play_request(&self, start: Duration) -> PlayRequest {
+        let (audio, subtitle) = self.mpv_tracks(&self.tracks);
         PlayRequest {
             url: self.url.clone(),
             title: self.item.full_title(),
             start_seconds: (!start.is_zero()).then(|| start.as_secs_f64()),
-            audio_track: self.audio_track,
-            subtitle_track: self.subtitle_track,
-            subtitles: self.subtitles.clone(),
+            audio,
+            // What's missing is part of the picture.
+            subtitle: subtitle.unwrap_or(Subtitle::Off),
+        }
+    }
+
+    /// What mpv has to play to get these tracks. There is no audio number in a
+    /// transcode, which only has the one it was made with, and no subtitle if
+    /// the server would have to draw it into the picture.
+    fn mpv_tracks(&self, tracks: &Tracks) -> (Option<usize>, Option<Subtitle>) {
+        let direct = self.method != PlayMethod::Transcode;
+        let number = |index: Option<i32>, kind| {
+            index
+                .filter(|_| direct)
+                .and_then(|index| mpv_track(&self.source, index, kind))
+        };
+        let subtitle = match tracks.subtitle {
+            None => Some(Subtitle::Off),
+            Some(index) => match self.subtitle_files.get(&index) {
+                Some(file) => Some(Subtitle::File(file.clone())),
+                None => number(Some(index), StreamKind::Subtitle).map(Subtitle::Track),
+            },
+        };
+        (number(tracks.audio, StreamKind::Audio), subtitle)
+    }
+
+    /// What to change in mpv to get other tracks of the same file. `None` if that
+    /// takes another stream from the server.
+    pub fn switch(&self, tracks: &Tracks) -> Option<(Option<usize>, Subtitle)> {
+        let (audio, subtitle) = self.mpv_tracks(tracks);
+        let (_, current) = self.mpv_tracks(&self.tracks);
+        let same_audio = tracks.audio == self.tracks.audio;
+        if tracks.source != self.tracks.source || (audio.is_none() && !same_audio) {
+            return None;
+        }
+        // Subtitles that are in the picture have to go away again, too.
+        current.and(subtitle).map(|subtitle| (audio, subtitle))
+    }
+
+    /// Ends the transcode, if there is one, without saying that playback stopped.
+    pub async fn stop_transcode(&self) -> Result<()> {
+        let (PlayMethod::Transcode, Some(id)) = (self.method, &self.play_session_id) else {
+            return Ok(());
+        };
+        let device = &self.client.session().device.id;
+        // Not in the bindings.
+        let url = format!(
+            "{}/Videos/ActiveEncodings?deviceId={}&playSessionId={}",
+            self.client.config.base_path,
+            urlencode(device),
+            urlencode(id),
+        );
+        let response = self.client.config.client.delete(url).send().await?;
+        match response.status() {
+            status if status.is_success() => Ok(()),
+            status => Err(Error::from_status(status, String::new())),
         }
     }
 
     pub async fn report_started(&self, position: Duration) -> Result<()> {
         let info = dto::PlaybackStartInfo {
             item_id: Some(self.item.id),
-            media_source_id: Some(self.media_source_id.clone()),
+            media_source_id: Some(self.source.id.clone()),
             play_session_id: Some(self.play_session_id.clone()),
             play_method: Some(self.method),
             position_ticks: Some(Some(to_ticks(position))),
@@ -242,7 +315,7 @@ impl Playback {
     pub async fn report_progress(&self, position: Duration, paused: bool) -> Result<()> {
         let info = dto::PlaybackProgressInfo {
             item_id: Some(self.item.id),
-            media_source_id: Some(self.media_source_id.clone()),
+            media_source_id: Some(self.source.id.clone()),
             play_session_id: Some(self.play_session_id.clone()),
             play_method: Some(self.method),
             position_ticks: Some(Some(to_ticks(position))),
@@ -260,7 +333,7 @@ impl Playback {
     pub async fn report_stopped(&self, position: Duration) -> Result<()> {
         let info = dto::PlaybackStopInfo {
             item_id: Some(self.item.id),
-            media_source_id: Some(self.media_source_id.clone()),
+            media_source_id: Some(self.source.id.clone()),
             play_session_id: Some(self.play_session_id.clone()),
             position_ticks: Some(Some(to_ticks(position))),
             ..Default::default()

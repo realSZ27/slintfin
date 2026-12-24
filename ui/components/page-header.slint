@@ -1,0 +1,33 @@
+import { AppState } from "../globals/app-state.slint";
+import { IconButton, Icons } from "icon-button.slint";
+
+export component PageHeader inherits HorizontalLayout {
+    in property <string> title;
+
+    padding: 16px;
+    spacing: 8px;
+
+    IconButton {
+        icon: Icons.back;
+        label: "Back";
+        clicked => { AppState.back(); }
+    }
+
+    IconButton {
+        icon: Icons.home;
+        label: "Home";
+        clicked => { AppState.home(); }
+    }
+
+    Text {
+        horizontal-stretch: 1;
+        text: root.title;
+        color: white;
+        font-size: 20px;
+        font-weight: 700;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    @children
+}

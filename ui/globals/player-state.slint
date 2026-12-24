@@ -1,4 +1,28 @@
+import { MediaInfo } from "app-state.slint";
+
 export struct TrackInfo { id: int, label: string }
+
+// A part of the video, in seconds.
+export struct TimeRange { start: float, end: float, label: string }
+
+export struct NextEpisode {
+    id: string,      // empty if there is none
+    title: string,
+    info: string,
+}
+
+// When to offer the next episode, in seconds. Never if `end` is 0.
+export struct NextEpisodeTime {
+    start: float,
+    end: float,
+    credits-end: float,   // 0 if nothing comes after the credits
+}
+
+export enum AspectRatio {
+    auto,
+    cover,     // no black bars, but some of the picture is cut off
+    stretch,   // no black bars, but the picture is distorted
+}
 
 // Everything src/mpv/ and the player page share. Rust reaches it with
 // `app.global::<PlayerState>()`, no matter where the page sits in the UI.
@@ -15,9 +39,28 @@ export global PlayerState {
     in property <bool> fullscreen;
     in property <bool> loading;   // until the first frame
     in property <[TrackInfo]> audio-tracks;
-    in property <[TrackInfo]> subtitle-tracks;   // includes "Off" with id 0
+    in property <[TrackInfo]> subtitle-tracks;   // includes "Off"
     in property <int> current-audio-id;
     in property <int> current-subtitle-id;
+    in property <[TrackInfo]> qualities;
+    in property <int> current-quality;
+    in property <string> quality-name;
+    in property <bool> can-transcode;   // or else there is only one quality
+    in property <float> subtitle-delay;   // in seconds
+    in property <AspectRatio> aspect;
+    in property <[MediaInfo]> stats;
+    in-out property <bool> show-stats;
+    in-out property <string> message;   // shown for a few seconds
+    in property <[TimeRange]> buffered;   // downloaded, so seeking there is instant
+    in property <[TimeRange]> segments;   // intro, credits, ...
+    in property <NextEpisode> next-episode;
+    in property <image> next-episode-image;
+    in property <NextEpisodeTime> next-episode-time;
+
+    // What the mouse points at on the seek bar
+    in property <image> thumbnail;         // empty while it loads
+    in property <float> thumbnail-ratio;   // width / height, or 0 without thumbnails
+    in property <string> preview-label;    // name of the segment there
 
     // Handled by Rust
     callback toggle-pause();
@@ -29,9 +72,17 @@ export global PlayerState {
     callback refresh-cursor(length, length);
     callback ended(string);   // called by src/mpv/, with an error or ""
     callback seek(float);
+    callback skip-segment();   // to the end of the one that is playing
+    callback play-next-episode();
+    callback preview(float);   // the mouse moved to this time on the seek bar
+    callback preview-ended();
     callback set-volume(float);
     callback select-audio(int);
     callback select-subtitle(int);
     callback set-speed(float);
+    callback select-quality(int);
+    callback set-subtitle-delay(float);
+    callback set-aspect(AspectRatio);
+    callback refresh-stats();
 }
 

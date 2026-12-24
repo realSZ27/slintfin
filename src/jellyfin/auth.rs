@@ -2,7 +2,8 @@
 
 use jellyfin_api::{
     apis::{
-        authentication_api as api, configuration::Configuration, session_api, system_api, user_api,
+        authentication_api as api, configuration::Configuration, session_api, system_api,
+        urlencode, user_api,
     },
     models as dto,
 };
@@ -137,6 +138,26 @@ impl Client {
     /// [`Error::Unauthorized`].
     pub async fn current_user(&self) -> Result<User> {
         User::from_dto(user_api::get_current_user(&self.config).await?)
+    }
+
+    /// The profile picture, if there is one.
+    pub async fn user_image(&self) -> Result<Option<Vec<u8>>> {
+        let user = self.user().await?;
+        let Some(tag) = &user.image_tag else {
+            return Ok(None);
+        };
+        let base = &self.config.base_path;
+        let url = format!("{base}/UserImage?userId={}&tag={}", user.id, urlencode(tag));
+        self.download(url).await.map(Some)
+    }
+
+    /// The name and version of the server.
+    pub async fn server_info(&self) -> Result<(String, String)> {
+        let info = system_api::get_public_system_info(&self.config).await?;
+        Ok((
+            info.server_name.flatten().unwrap_or_default(),
+            info.version.flatten().unwrap_or_default(),
+        ))
     }
 
     /// Revokes the token on the server. Delete the stored [`Session`] too.

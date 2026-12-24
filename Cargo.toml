@@ -21,8 +21,25 @@ libmpv2 = "7.0.1"
 # The unstable feature is for the back button of the mouse, see src/pages/mod.rs.
 slint = { version = "1.19.0", features = ["unstable-winit-030"] }
 
+# For src/locale.rs.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [build-dependencies]
 slint-build = "1.19.0"
+
+# Decoding images is painfully slow without optimizations.
+[profile.dev.package.image]
+opt-level = 3
+
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+
+[profile.dev.package.zune-core]
+opt-level = 3
 
 [profile.release]
 codegen-units = 1

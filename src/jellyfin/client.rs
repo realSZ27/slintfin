@@ -1,11 +1,12 @@
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use jellyfin_api::apis::{configuration::Configuration, urlencode};
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
 use serde::{Deserialize, Serialize};
+use tokio::sync::OnceCell;
 use uuid::Uuid;
 
-use super::{Error, Result};
+use super::{Error, Result, User};
 
 const APP_NAME: &str = "slint-jellyfin";
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -59,6 +60,7 @@ impl std::fmt::Debug for Session {
 pub struct Client {
     pub(super) config: Configuration,
     session: Session,
+    user: Arc<OnceCell<User>>,
 }
 
 impl Client {
@@ -70,11 +72,20 @@ impl Client {
             &session.device,
             Some(&session.access_token),
         )?;
-        Ok(Client { config, session })
+        Ok(Client {
+            config,
+            session,
+            user: Arc::default(),
+        })
     }
 
     pub fn session(&self) -> &Session {
         &self.session
+    }
+
+    /// Like [`Client::current_user`], but only asks the server once.
+    pub async fn user(&self) -> Result<&User> {
+        self.user.get_or_try_init(|| self.current_user()).await
     }
 
     /// The user id in the form the generated request params want.

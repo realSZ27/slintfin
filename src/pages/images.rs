@@ -84,7 +84,12 @@ pub async fn load_one(load: &Load, client: &Client, job: Job) {
     let Some(file) = fetch(images, client, (job.image, job.width)).await else {
         return;
     };
-    let Ok(decoded) = image::load_from_memory(&file) else {
+    show_file(load, &file, job.show);
+}
+
+/// Decodes an image file.
+pub fn show_file(load: &Load, file: &[u8], show: impl FnOnce(&App, slint::Image) + Send + 'static) {
+    let Ok(decoded) = image::load_from_memory(file) else {
         return;
     };
     // Posters rarely have transparency; without it they need a quarter less.
@@ -92,12 +97,12 @@ pub async fn load_one(load: &Load, client: &Client, job: Job) {
         let decoded = decoded.into_rgba8();
         let (width, height) = decoded.dimensions();
         let pixels = SharedPixelBuffer::clone_from_slice(decoded.as_raw(), width, height);
-        load.ui(move |app| (job.show)(app, slint::Image::from_rgba8(pixels)));
+        load.ui(move |app| show(app, slint::Image::from_rgba8(pixels)));
     } else {
         let decoded = decoded.into_rgb8();
         let (width, height) = decoded.dimensions();
         let pixels = SharedPixelBuffer::clone_from_slice(decoded.as_raw(), width, height);
-        load.ui(move |app| (job.show)(app, slint::Image::from_rgb8(pixels)));
+        load.ui(move |app| show(app, slint::Image::from_rgb8(pixels)));
     }
 }
 

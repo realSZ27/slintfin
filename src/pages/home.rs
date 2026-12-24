@@ -1,6 +1,6 @@
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
-use super::{Load, cards, images};
+use super::{Load, cards, images, profile};
 use crate::jellyfin::{Client, CollectionType, Item, Result};
 use crate::{App, AppState, CardRow, HomeState, Page};
 
@@ -85,6 +85,9 @@ pub async fn load(load: Load, client: Client) -> Result<()> {
             .set_rows(ModelRc::new(VecModel::from_iter(rows)));
         app.global::<AppState>().set_page(Page::Home);
     });
-    images::load_all(&load, &client, jobs).await;
+    tokio::join!(
+        images::load_all(&load, &client, jobs),
+        profile::load_picture(&load, &client),
+    );
     Ok(())
 }

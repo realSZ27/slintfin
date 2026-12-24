@@ -1,0 +1,51 @@
+// Like the Switch of std-widgets, but in the color of the app instead of the
+// accent color of the system.
+export component Toggle inherits Rectangle {
+    in-out property <bool> checked;
+    in property <string> label;   // for screen readers
+    callback toggled();
+
+    function toggle() {
+        root.checked = !root.checked;
+        root.toggled();
+    }
+
+    width: 40px;
+    height: 22px;
+    border-radius: 11px;
+    background: root.checked ? #7c5cff : #ffffff30;
+    border-width: keys.has-focus ? 2px : 0px;
+    border-color: white;
+    animate background { duration: 100ms; }
+
+    accessible-role: switch;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-action-default => { root.toggle(); }
+
+    Rectangle {
+        x: root.checked ? root.width - self.width - 4px : 4px;
+        width: 14px;
+        height: 14px;
+        border-radius: 7px;
+        background: white;
+        animate x { duration: 100ms; }
+    }
+
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == Key.Space) {
+                root.toggle();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.toggle(); }
+    }
+}

@@ -1,0 +1,138 @@
+import { PlayerState, TimeRange } from "../globals/player-state.slint";
+import { TimeText } from "time-text.slint";
+
+// Shows some time ranges on the bar.
+component Ranges inherits Rectangle {
+    in property <[TimeRange]> ranges;
+    in property <float> duration;
+    in property <color> fill;
+
+    for range in root.ranges: Rectangle {
+        x: root.width * clamp(range.start / root.duration, 0, 1);
+        width: root.width * clamp(range.end / root.duration, 0, 1) - self.x;
+        height: root.height;
+        background: root.fill;
+    }
+}
+
+// The position in the video. Dragging only seeks once the mouse is released;
+// until then, the preview shows where that would be.
+export component SeekBar inherits Rectangle {
+    out property <bool> dragging: touch.pressed;
+    // The position, or where the handle was dragged to.
+    out property <float> shown: touch.pressed ? root.pointed : PlayerState.video-position;
+
+    property <float> duration: max(1, PlayerState.video-duration);
+    property <float> pointed: clamp(touch.mouse-x / root.width, 0, 1) * root.duration;
+    property <bool> pointing: (touch.has-hover || touch.pressed) && PlayerState.video-duration > 0;
+
+    function update-preview() {
+        if (root.pointing) {
+            PlayerState.preview(root.pointed);
+        } else {
+            PlayerState.preview-ended();
+        }
+    }
+
+    changed pointed => { root.update-preview(); }
+    changed pointing => { root.update-preview(); }
+
+    height: 20px;
+    horizontal-stretch: 1;
+    accessible-role: slider;
+    accessible-label: "Position in seconds";
+    accessible-value: round(PlayerState.video-position);
+    accessible-value-minimum: 0;
+    accessible-value-maximum: round(root.duration);
+    accessible-action-increment => { PlayerState.skip(10); }
+    accessible-action-decrement => { PlayerState.skip(-10); }
+
+    rail := Rectangle {
+        height: root.pointing ? 6px : 4px;
+        border-radius: self.height / 2;
+        clip: true;
+        background: #ffffff38;
+        animate height { duration: 100ms; }
+
+        Ranges {
+            ranges: PlayerState.buffered;
+            duration: root.duration;
+            fill: #ffffff60;
+        }
+
+        Rectangle {
+            x: 0px;
+            width: parent.width * clamp(root.shown / root.duration, 0, 1);
+            background: #7c5cff;
+        }
+
+        // On top, so that a segment is also visible after it has played.
+        Ranges {
+            ranges: PlayerState.segments;
+            duration: root.duration;
+            fill: #f5c518b0;
+        }
+    }
+
+    Rectangle {
+        x: rail.width * clamp(root.shown / root.duration, 0, 1) - self.width / 2;
+        width: root.pointing ? 16px : 12px;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: white;
+        animate width { duration: 100ms; }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                // Before mpv confirms it, so that the handle doesn't jump back.
+                PlayerState.video-position = root.pointed;
+                PlayerState.seek(root.pointed);
+            }
+        }
+    }
+
+    if root.pointing: Rectangle {
+        property <bool> has-image: PlayerState.thumbnail-ratio > 0;
+
+        width: self.has-image ? 240px : max(64px, texts.preferred-width);
+        height: self.has-image ? self.width / PlayerState.thumbnail-ratio : 28px;
+        x: clamp(touch.mouse-x - self.width / 2, 0px, max(0px, root.width - self.width));
+        y: -self.height - 10px;
+        border-radius: 6px;
+        clip: true;
+        background: #18181ef0;
+
+        Image {
+            width: 100%;
+            height: 100%;
+            source: PlayerState.thumbnail;
+        }
+
+        Rectangle {
+            y: parent.height - self.height;
+            height: 28px;
+            background: parent.has-image ? #000000a0 : transparent;
+
+            texts := HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: 6px;
+                alignment: center;
+
+                TimeText {
+                    seconds: root.pointed;
+                    font-weight: 600;
+                }
+
+                if PlayerState.preview-label != "": Text {
+                    text: PlayerState.preview-label;
+                    color: #f5c518;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}

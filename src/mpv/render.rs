@@ -4,7 +4,7 @@ use std::ffi::{CStr, CString, c_void};
 
 use libmpv2::{
     Mpv,
-    render::{OpenGLInitParams, RenderContext, RenderParam, RenderParamApiType},
+    render::{OpenGLInitParams, RenderContext, RenderParam, RenderParamApiType, mpv_render_update},
 };
 use slint::ComponentHandle;
 
@@ -158,6 +158,12 @@ impl Renderer {
             } else {
                 false
             };
+
+            // Often only the controls have changed.
+            let flags = self.mpv_gl.update().unwrap_or(mpv_render_update::Frame);
+            if !recreated && flags & mpv_render_update::Frame == 0 {
+                return None;
+            }
 
             self.texture.with_texture_as_active_fbo(|| {
                 // `false` = no Y flip (Slint samples the texture bottom-up,

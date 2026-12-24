@@ -1,7 +1,7 @@
 import { ScrollView } from "std-widgets.slint";
-import { AppState, HomeState } from "../globals/app-state.slint";
+import { HomeState, ProfileState } from "../globals/app-state.slint";
 import { CardStrip } from "../components/card-list.slint";
-import { IconButton, Icons } from "../components/icon-button.slint";
+import { UserMenu } from "../components/user-menu.slint";
 
 export component HomePage inherits Rectangle {
     VerticalLayout {
@@ -11,7 +11,7 @@ export component HomePage inherits Rectangle {
 
             Text {
                 horizontal-stretch: 1;
-                text: "Hi, " + HomeState.user-name;
+                text: "Hi, " + ProfileState.name;
                 color: white;
                 font-size: 24px;
                 font-weight: 700;
@@ -19,11 +19,7 @@ export component HomePage inherits Rectangle {
                 overflow: elide;
             }
 
-            IconButton {
-                icon: Icons.log-out;
-                label: "Log out";
-                clicked => { AppState.log-out(); }
-            }
+            UserMenu { }
         }
 
         ScrollView {

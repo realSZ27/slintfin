@@ -44,17 +44,21 @@ SOFTWARE.
 //! * [`controls`]: UI callbacks -> mpv
 //! * [`events`]: mpv property changes -> UI
 //! * [`render`]: mpv video -> Slint image
+//! * [`tracks`]: which audio and subtitles are playing
+//! * [`stats`]: numbers about the playback
 
 mod controls;
 mod events;
 mod gl;
 mod render;
+mod stats;
+mod tracks;
 
 pub use controls::bind_controls;
 pub use events::spawn_event_thread;
 pub use render::install_renderer;
-
-use std::sync::Mutex;
+pub use stats::stats;
+pub use tracks::{ExternalSubtitle, Subtitle, select_tracks};
 
 use libmpv2::Mpv;
 
@@ -66,10 +70,10 @@ pub fn create() -> &'static Mpv {
         init.set_option("terminal", "no")?;
         // Render through the render API (no mpv-owned window).
         init.set_option("vo", "libmpv")?;
-        // Read-ahead for network streams. The defaults (150 and 50 MiB) are all
-        // RAM; this still holds 20 seconds of a 25 Mbit/s video.
-        init.set_option("demuxer-max-bytes", "64MiB")?;
-        init.set_option("demuxer-max-back-bytes", "16MiB")?;
+        // By default mpv hands over frames early, and then blocks while drawing
+        // until it's time to show them. That is Slint's thread, so everything
+        // else would only move at the frame rate of the video.
+        init.set_option("video-timing-offset", 0)?;
         Ok(())
     })
     .expect("failed to create mpv instance");
@@ -85,43 +89,34 @@ pub struct PlayRequest {
     pub title: String,
     /// Resume position in seconds.
     pub start_seconds: Option<f64>,
-    /// mpv's track numbers. Without an audio track, mpv picks one; without a
-    /// subtitle track, there are none until one of `subtitles` is selected.
-    pub audio_track: Option<usize>,
-    pub subtitle_track: Option<usize>,
-    pub subtitles: Vec<ExternalSubtitle>,
+    /// The number mpv gives to the audio track. `None` lets mpv pick one.
+    pub audio: Option<usize>,
+    pub subtitle: Subtitle,
 }
 
-/// A subtitle file next to the video.
-#[derive(Clone)]
-pub struct ExternalSubtitle {
-    pub url: String,
-    pub title: String,
-    pub language: String,
-    /// Show it right away, instead of only offering it.
-    pub select: bool,
+/// Sets how much of a video is downloaded ahead, in MiB. All of it is in RAM.
+/// A quarter more is kept for seeking back.
+pub fn set_buffer(mpv: &Mpv, size: i32) {
+    for (option, size) in [
+        ("demuxer-max-bytes", size),
+        ("demuxer-max-back-bytes", size / 4),
+    ] {
+        if let Err(e) = mpv.set_property(option, format!("{size}MiB")) {
+            eprintln!("setting {option} failed: {e}");
+        }
+    }
 }
-
-/// The subtitles of the file being loaded. mpv takes them once it has opened
-/// the file, see `events::add_subtitles`.
-static SUBTITLES: Mutex<Vec<ExternalSubtitle>> = Mutex::new(Vec::new());
 
 /// Starts playing `req`, replacing whatever is playing.
 pub fn play(mpv: &Mpv, req: &PlayRequest) -> libmpv2::Result<()> {
-    *SUBTITLES.lock().unwrap() = req.subtitles.clone();
     // Global option, so set it every time.
     mpv.set_property("force-media-title", req.title.as_str())?;
     // `pause` outlives the file it was set on.
     mpv.set_property("pause", "no")?;
-    let track = |track: Option<usize>, default: &str| match track {
-        Some(id) => id.to_string(),
-        None => default.to_string(),
-    };
+    let (audio, subtitle) = tracks::prepare(req.audio, &req.subtitle);
     let options = format!(
-        "start={:.3},aid={},sid={}",
+        "start={:.3},aid={audio},sid={subtitle}",
         req.start_seconds.unwrap_or(0.0),
-        track(req.audio_track, "auto"),
-        track(req.subtitle_track, "no"),
     );
     // loadfile <url> <flags> <index> <per-file options>  (index -1 = default)
     mpv.command("loadfile", &[&req.url, "replace", "-1", &options])

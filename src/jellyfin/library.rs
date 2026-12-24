@@ -18,6 +18,15 @@ pub struct ItemQuery {
     pub sort_by: ItemSortBy,
     pub descending: bool,
     pub search: Option<String>,
+    pub letter: Option<Letter>,
+}
+
+/// What the names have to start with.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Letter {
+    Letter(char),
+    /// Digits and symbols, which sort before A.
+    Other,
 }
 
 impl Default for ItemQuery {
@@ -28,6 +37,7 @@ impl Default for ItemQuery {
             sort_by: ItemSortBy::SortName,
             descending: false,
             search: None,
+            letter: None,
         }
     }
 }
@@ -147,8 +157,11 @@ impl Client {
             is3_d: None,
             series_status: None,
             name_starts_with_or_greater: None,
-            name_starts_with: None,
-            name_less_than: None,
+            name_starts_with: match query.letter {
+                Some(Letter::Letter(letter)) => Some(letter.to_string()),
+                _ => None,
+            },
+            name_less_than: (query.letter == Some(Letter::Other)).then(|| "A".to_string()),
             studio_ids: None,
             genre_ids: None,
             audio_languages: None,

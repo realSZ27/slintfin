@@ -6,6 +6,7 @@
 //! * [`media`]: everything one movie/series/season/episode page needs
 //! * [`details`]: the metadata and media streams on such a page
 //! * [`playback`]: stream URLs for mpv, and progress reporting
+//! * [`preview`]: seek bar thumbnails, and segments such as the intro
 //! * [`images`]: poster/backdrop URLs and downloads
 //!
 //! ```ignore
@@ -17,7 +18,7 @@
 //! let shows = client.items(&libraries[0], &ItemQuery::default()).await?;
 //! let page = client.media_page(shows.items[0].id).await?;
 //!
-//! let playback = client.playback(episode_id, None).await?;
+//! let playback = client.playback(episode_id, None, None).await?;
 //! mpv::play(mpv, &playback.play_request(playback.resume_position()))?;
 //! playback.report_started(position).await?;
 //! ```
@@ -36,6 +37,7 @@ pub mod library;
 pub mod media;
 mod models;
 pub mod playback;
+pub mod preview;
 
 #[cfg(test)]
 mod tests;
@@ -45,10 +47,11 @@ pub use client::{Client, Device, Session};
 pub use details::{Details, Link, MediaSource, Stream, StreamKind};
 pub use error::{Error, Result};
 pub use images::ImageRef;
-pub use library::{ItemQuery, Page};
+pub use library::{ItemQuery, Letter, Page};
 pub use media::{Children, MediaPage, Person};
 pub use models::{Item, User, UserData};
 pub use playback::{Playback, Tracks};
+pub use preview::{Segment, SegmentKind, Thumbnail, Trickplay};
 
 // Plain enums from the bindings, re-exported so callers don't need the crate.
 pub use jellyfin_api::models::{

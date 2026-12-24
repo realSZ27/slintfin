@@ -4897,6 +4897,7 @@ dependencies = [
  "glow",
  "image",
  "jellyfin-api",
+ "libc",
  "libmpv2",
  "reqwest",
  "serde",
@@ -4905,6 +4906,7 @@ dependencies = [
  "slint-build",
  "tokio",
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

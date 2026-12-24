@@ -1,0 +1,82 @@
+import { Palette } from "std-widgets.slint";
+import { Icon, Icons } from "icon-button.slint";
+
+// The background of menus.
+export component MenuFrame inherits Rectangle {
+    background: Palette.alternate-background;
+    border-color: Palette.border;
+    border-width: 1px;
+    border-radius: 7px;
+}
+
+// One line of a menu.
+export component MenuItem inherits Rectangle {
+    in property <string> icon;
+    in property <string> text;
+    in property <string> value;    // on the right side
+    in property <bool> selected;
+    in property <bool> has-more;   // leads to another menu
+    callback clicked();
+
+    height: 32px;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+
+    Rectangle {
+        height: parent.height - 4px;
+        border-radius: 4px;
+        background: touch.has-hover || root.selected ? #ffffff14 : transparent;
+    }
+
+    if root.selected: Rectangle {
+        x: 0px;
+        width: 3px;
+        height: 16px;
+        border-radius: 1.5px;
+        background: #7c5cff;
+    }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: root.has-more ? 4px : 12px;
+        spacing: 8px;
+
+        if root.icon != "": VerticalLayout {
+            alignment: center;
+
+            Icon {
+                size: 18px;
+                commands: root.icon;
+            }
+        }
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.text;
+            color: Palette.foreground;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        if root.value != "": Text {
+            text: root.value;
+            color: #a0a0b0;
+            vertical-alignment: center;
+        }
+
+        if root.has-more: VerticalLayout {
+            alignment: center;
+
+            Icon {
+                size: 18px;
+                commands: Icons.next;
+                fill: #a0a0b0;
+            }
+        }
+    }
+
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}

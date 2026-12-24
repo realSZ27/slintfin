@@ -11,6 +11,10 @@ mod home;
 mod images;
 mod library;
 mod player;
+mod preview;
+pub mod profile;
+mod settings;
+mod tracks;
 
 use std::{
     collections::HashMap,
@@ -29,8 +33,9 @@ use slint::{
 use tokio::{runtime::Handle, task::AbortHandle};
 use uuid::Uuid;
 
-use crate::jellyfin::{Client, Error, ItemKind, Result, Tracks};
-use crate::{App, AppState, Page, session};
+use crate::jellyfin::{Client, Error, ItemKind, Result};
+use crate::settings::Settings;
+use crate::{App, AppState, Page, PlayerState, session, storage};
 
 /// A place the back button can return to.
 #[derive(Clone)]
@@ -44,6 +49,8 @@ pub enum Route {
     },
     /// Whatever comes next in a series or season.
     PlayNext(Uuid),
+    Settings,
+    Profile,
 }
 
 /// What all pages share. Its methods must be called on the UI thread.
@@ -61,10 +68,13 @@ struct Shared {
     generation: AtomicU64,
     task: Mutex<Option<AbortHandle>>,
     playing: Mutex<Option<player::Playing>>,
+    preview: Mutex<preview::Preview>,
     library: Mutex<library::Library>,
-    details: Mutex<details::Shown>,
-    /// The tracks picked on details pages, by item.
-    tracks: Mutex<HashMap<Uuid, Tracks>>,
+    details: Mutex<Option<details::Shown>>,
+    settings: Mutex<Settings>,
+    /// The audio and subtitles the user picked: by item, and by show.
+    picked: Mutex<HashMap<Uuid, tracks::Picked>>,
+    remembered: Mutex<tracks::Remembered>,
     images: images::Images,
 }
 
@@ -79,15 +89,20 @@ impl Ctx {
             generation: AtomicU64::new(0),
             task: Mutex::default(),
             playing: Mutex::default(),
+            preview: Mutex::default(),
             library: Mutex::default(),
             details: Mutex::default(),
-            tracks: Mutex::default(),
+            settings: Mutex::new(storage::load(storage::SETTINGS).unwrap_or_default()),
+            picked: Mutex::default(),
+            remembered: Mutex::new(storage::load(storage::TRACKS).unwrap_or_default()),
             images: images::Images::default(),
         }));
         ctx.bind(app);
         library::bind(app, &ctx);
         details::bind(app, &ctx);
         player::bind(app, &ctx);
+        preview::bind(app, &ctx);
+        settings::bind(app, &ctx);
         ctx
     }
 
@@ -115,6 +130,10 @@ impl Ctx {
         state.on_back(move || ctx.back());
         let ctx = self.clone();
         state.on_home(move || ctx.reset(Route::Home));
+        let ctx = self.clone();
+        state.on_open_settings(move || ctx.open(Route::Settings));
+        let ctx = self.clone();
+        state.on_open_profile(move || ctx.open(Route::Profile));
         let ctx = self.clone();
         state.on_retry(move || ctx.show_current());
 
@@ -174,6 +193,24 @@ impl Ctx {
         self.show_current();
     }
 
+    /// Continues with another video. The player stays open, and in fullscreen.
+    fn play_instead(&self, id: Uuid) {
+        let mut history = self.0.history.lock().unwrap();
+        // Going back should not lead to the previous video.
+        history.pop();
+        history.push(Route::Play {
+            id,
+            from_start: false,
+        });
+        drop(history);
+        if let Some(app) = self.app() {
+            app.global::<PlayerState>().set_loading(true);
+        }
+        self.run(false, move |load, client| {
+            player::load(load, client, id, false)
+        });
+    }
+
     fn back(&self) {
         self.0.history.lock().unwrap().pop();
         self.show_current();
@@ -192,6 +229,8 @@ impl Ctx {
             Some(Route::PlayNext(id)) => self.run(true, move |load, client| {
                 player::load_next(load, client, id)
             }),
+            Some(Route::Settings) => self.run(true, settings::load),
+            Some(Route::Profile) => self.run(true, profile::load),
             // Backed out of the first page.
             None => session::restore(self),
         }
@@ -204,7 +243,7 @@ impl Ctx {
         self.0.history.lock().unwrap().clear();
         self.release_pages();
         self.0.library.lock().unwrap().close();
-        self.0.tracks.lock().unwrap().clear();
+        self.0.picked.lock().unwrap().clear();
         self.0.images.clear();
     }
 

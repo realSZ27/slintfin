@@ -7,7 +7,8 @@ use jellyfin_api::{
 use uuid::Uuid;
 
 use super::{
-    Client, Details, ImageRef, ImageType, Item, ItemKind, Result, UserData, models::items_from_dto,
+    Client, Details, ImageRef, ImageType, Item, ItemKind, MediaSource, Result, UserData,
+    models::items_from_dto,
 };
 
 #[derive(Clone, Debug)]
@@ -74,6 +75,13 @@ impl Client {
 
     pub async fn item(&self, id: Uuid) -> Result<Item> {
         Item::from_dto(self.item_dto(id).await?)
+    }
+
+    /// The item and its files.
+    pub async fn item_with_sources(&self, id: Uuid) -> Result<(Item, Vec<MediaSource>)> {
+        let mut dto = self.item_dto(id).await?;
+        let sources = Details::take_from(&mut dto).sources;
+        Ok((Item::from_dto(dto)?, sources))
     }
 
     pub async fn seasons(&self, series_id: Uuid) -> Result<Vec<Item>> {
@@ -160,7 +168,35 @@ impl Client {
         Ok(UserData::from_dto(data))
     }
 
-    async fn item_dto(&self, id: Uuid) -> Result<dto::BaseItemDto> {
+    /// The episode after this one, which may be in the next season.
+    pub async fn next_episode(&self, episode: &Item) -> Result<Option<Item>> {
+        let Some(series_id) = episode.series_id else {
+            return Ok(None);
+        };
+        let params = show_api::GetEpisodesParams {
+            series_id: series_id.to_string(),
+            season_id: None,
+            season: None,
+            user_id: self.user_id(),
+            is_missing: Some(false),
+            fields: None,
+            adjacent_to: None,
+            start_item_id: Some(episode.id.to_string()),
+            start_index: None,
+            limit: Some(2),
+            enable_images: None,
+            image_type_limit: None,
+            enable_image_types: None,
+            enable_user_data: None,
+            sort_by: None,
+        };
+        let result = show_api::get_episodes(&self.config, params).await?;
+        let episodes = items_from_dto(result.items.unwrap_or_default())?;
+        // The first one is the episode itself.
+        Ok(episodes.into_iter().nth(1))
+    }
+
+    pub(super) async fn item_dto(&self, id: Uuid) -> Result<dto::BaseItemDto> {
         let params = library_api::GetItemParams {
             item_id: id.to_string(),
             user_id: self.user_id(),

@@ -28,7 +28,10 @@ impl Client {
 
     /// Downloads the encoded image (usually JPEG, PNG or WebP).
     pub async fn image(&self, image: &ImageRef, max_width: u32) -> Result<Vec<u8>> {
-        let url = self.image_url(image, max_width);
+        self.download(self.image_url(image, max_width)).await
+    }
+
+    pub(super) async fn download(&self, url: String) -> Result<Vec<u8>> {
         let response = self.config.client.get(url).send().await?;
         let status = response.status();
         if !status.is_success() {

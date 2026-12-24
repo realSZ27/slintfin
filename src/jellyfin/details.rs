@@ -59,6 +59,8 @@ pub struct Stream {
     pub kind: StreamKind,
     /// A summary by the server, such as "1080p H264 SDR".
     pub title: String,
+    /// What the file itself calls it, often nothing.
+    pub name: Option<String>,
     pub language: Option<String>,
     pub codec: Option<String>,
     pub profile: Option<String>,
@@ -68,6 +70,7 @@ pub struct Stream {
     pub external: bool,
     pub default: bool,
     pub forced: bool,
+    pub hearing_impaired: bool,
 
     pub size: Option<(i32, i32)>,
     pub frame_rate: Option<f32>,
@@ -126,7 +129,7 @@ impl Details {
 }
 
 impl MediaSource {
-    fn from_dto(source: dto::MediaSourceInfo) -> Self {
+    pub(super) fn from_dto(source: dto::MediaSourceInfo) -> Self {
         let streams = source.media_streams.flatten().unwrap_or_default();
         MediaSource {
             id: source.id.flatten(),
@@ -148,6 +151,21 @@ impl MediaSource {
 }
 
 impl Stream {
+    #[cfg(test)]
+    pub fn new(index: i32, kind: StreamKind) -> Self {
+        let r#type = match kind {
+            StreamKind::Video => dto::MediaStreamType::Video,
+            StreamKind::Audio => dto::MediaStreamType::Audio,
+            StreamKind::Subtitle => dto::MediaStreamType::Subtitle,
+        };
+        let stream = dto::MediaStream {
+            r#type: Some(r#type),
+            index: Some(index),
+            ..Default::default()
+        };
+        Self::from_dto(stream).unwrap()
+    }
+
     /// Skips the kinds that can't be played, such as cover images.
     fn from_dto(stream: dto::MediaStream) -> Option<Self> {
         let kind = match stream.r#type? {
@@ -161,6 +179,7 @@ impl Stream {
             index,
             kind,
             title: text(stream.display_title).unwrap_or_else(|| format!("Track {index}")),
+            name: text(stream.title),
             language: text(stream.language),
             codec: text(stream.codec),
             profile: text(stream.profile),
@@ -168,6 +187,7 @@ impl Stream {
             external: stream.is_external == Some(true),
             default: stream.is_default == Some(true),
             forced: stream.is_forced == Some(true),
+            hearing_impaired: stream.is_hearing_impaired == Some(true),
             size: stream.width.flatten().zip(stream.height.flatten()),
             frame_rate: (stream.real_frame_rate.flatten()).or(stream.average_frame_rate.flatten()),
             bit_depth: stream.bit_depth.flatten(),

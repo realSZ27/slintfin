@@ -1,0 +1,95 @@
+import { PlayerState } from "../globals/player-state.slint";
+import { ActionButton, Icons } from "icon-button.slint";
+
+// Offers the next episode while the credits are playing.
+export component NextEpisodeCard inherits Rectangle {
+    // Whether something comes after the credits.
+    in property <bool> can-skip-credits;
+    callback hide();
+
+    width: 400px;
+    height: 150px;
+    border-radius: 8px;
+    background: #18181ef0;
+
+    // Swallows clicks beside the buttons, so they don't pause.
+    TouchArea { }
+
+    HorizontalLayout {
+        padding: 12px;
+        spacing: 12px;
+
+        VerticalLayout {
+            alignment: start;
+
+            Rectangle {
+                width: 128px;
+                height: 72px;
+                border-radius: 4px;
+                clip: true;
+                background: #24242c;
+
+                Image {
+                    width: 100%;
+                    height: 100%;
+                    source: PlayerState.next-episode-image;
+                    image-fit: cover;
+                }
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: start;
+            spacing: 4px;
+
+            Text {
+                text: "Next episode";
+                color: #a0a0b0;
+                font-size: 12px;
+            }
+
+            Text {
+                text: PlayerState.next-episode.title;
+                color: white;
+                font-weight: 600;
+                overflow: elide;
+            }
+
+            Text {
+                text: PlayerState.next-episode.info;
+                color: #a0a0b0;
+                font-size: 12px;
+                overflow: elide;
+            }
+        }
+
+    }
+
+    HorizontalLayout {
+        x: 12px;
+        y: parent.height - self.height - 12px;
+        width: parent.width - 24px;
+        height: 40px;
+        spacing: 8px;
+        alignment: end;
+
+        ActionButton {
+            text: "Hide";
+            clicked => { root.hide(); }
+        }
+
+        if root.can-skip-credits: ActionButton {
+            icon: Icons.skip;
+            text: "Skip credits";
+            clicked => { PlayerState.skip-segment(); }
+        }
+
+        ActionButton {
+            icon: Icons.play;
+            text: "Next episode";
+            primary: true;
+            clicked => { PlayerState.play-next-episode(); }
+        }
+    }
+}

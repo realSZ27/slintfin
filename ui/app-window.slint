@@ -8,12 +8,16 @@ import { LibraryPage } from "pages/library.slint";
 import { DetailsPage } from "pages/details.slint";
 import { Player } from "pages/player.slint";
 import { ErrorPage } from "pages/error.slint";
+import { ProfilePage } from "pages/profile.slint";
+import { SettingsPage } from "pages/settings.slint";
 
 // Only what this file exports is visible to Rust.
-export { PlayerState, TrackInfo } from "globals/player-state.slint";
+export {
+    AspectRatio, NextEpisode, NextEpisodeTime, PlayerState, TimeRange, TrackInfo
+} from "globals/player-state.slint";
 export {
     AppState, Card, CardPlay, CardRow, DetailsState, Fact, HomeState, LibraryState, Link, LoginState,
-    MediaInfo, Page
+    MediaInfo, Page, ProfileState, SettingsState
 } from "globals/app-state.slint";
 
 export component App inherits Window {
@@ -49,4 +53,6 @@ export component App inherits Window {
     if AppState.page == Page.details: DetailsPage { }
     if AppState.page == Page.player: Player { }
     if AppState.page == Page.error: ErrorPage { }
+    if AppState.page == Page.settings: SettingsPage { }
+    if AppState.page == Page.profile: ProfilePage { }
 }

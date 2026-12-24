@@ -23,9 +23,11 @@ SOFTWARE.
 // Not everything in there has a page yet (Quick Connect, for example).
 #[allow(dead_code, unused_imports)]
 mod jellyfin;
+mod locale;
 mod mpv;
 mod pages;
 mod session;
+mod settings;
 mod storage;
 
 // Generates `App`, `TrackInfo`, ... from the .slint files that build.rs compiles.

@@ -1,0 +1,178 @@
+import { AspectRatio, PlayerState, TrackInfo } from "../globals/player-state.slint";
+import { IconButton, Icons } from "icon-button.slint";
+import { MenuFrame, MenuItem } from "menu-item.slint";
+
+enum Submenu { none, quality, speed, aspect }
+
+component DelayButton inherits IconButton {
+    in property <float> step;
+
+    text: (root.step > 0 ? "+" : "−") + abs(root.step);
+    label: root.step > 0 ? "Subtitles " + root.step + " s later" : "Subtitles " + abs(root.step) + " s earlier";
+    width: 38px;
+    height: 28px;
+    clicked => { PlayerState.set-subtitle-delay(PlayerState.subtitle-delay + root.step); }
+}
+
+// What can be changed about the video that is playing.
+export component PlayerSettings inherits MenuFrame {
+    callback close();
+
+    property <Submenu> submenu;
+
+    // The ids are percentages.
+    property <[TrackInfo]> speeds: [
+        { id: 50, label: "0.5×" },
+        { id: 75, label: "0.75×" },
+        { id: 100, label: "1×" },
+        { id: 125, label: "1.25×" },
+        { id: 150, label: "1.5×" },
+        { id: 200, label: "2×" },
+    ];
+
+    pure function aspect-name(aspect: AspectRatio) -> string {
+        aspect == AspectRatio.auto ? "Auto" : aspect == AspectRatio.cover ? "Fill and crop" : "Stretch"
+    }
+
+    width: 320px;
+    height: content.preferred-height;
+
+    // Swallows clicks between the entries.
+    TouchArea { }
+
+    content := VerticalLayout {
+        padding: 4px;
+
+        if root.submenu == Submenu.none: VerticalLayout {
+            MenuItem {
+                text: "Quality";
+                value: PlayerState.quality-name;
+                has-more: true;
+                clicked => { root.submenu = Submenu.quality; }
+            }
+
+            MenuItem {
+                text: "Speed";
+                value: PlayerState.playback-speed + "×";
+                has-more: true;
+                clicked => { root.submenu = Submenu.speed; }
+            }
+
+            MenuItem {
+                text: "Aspect ratio";
+                value: root.aspect-name(PlayerState.aspect);
+                has-more: true;
+                clicked => { root.submenu = Submenu.aspect; }
+            }
+
+            HorizontalLayout {
+                height: 32px;
+                padding-left: 12px;
+                padding-right: 4px;
+                padding-top: 2px;
+                padding-bottom: 2px;
+
+                Text {
+                    horizontal-stretch: 1;
+                    text: "Subtitle offset";
+                    color: white;
+                    vertical-alignment: center;
+                }
+
+                DelayButton { step: -1; }
+
+                DelayButton { step: -0.1; }
+
+                IconButton {
+                    text: PlayerState.subtitle-delay + " s";
+                    label: "Reset the subtitle offset";
+                    width: 52px;
+                    height: 28px;
+                    clicked => { PlayerState.set-subtitle-delay(0); }
+                }
+
+                DelayButton { step: 0.1; }
+
+                DelayButton { step: 1; }
+            }
+
+            MenuItem {
+                text: "Playback info";
+                value: PlayerState.show-stats ? "On" : "Off";
+                clicked => {
+                    PlayerState.show-stats = !PlayerState.show-stats;
+                    root.close();
+                }
+            }
+        }
+
+        if root.submenu != Submenu.none: HorizontalLayout {
+            height: 36px;
+            spacing: 4px;
+
+            IconButton {
+                width: 32px;
+                height: 32px;
+                icon: Icons.back;
+                label: "Back";
+                clicked => { root.submenu = Submenu.none; }
+            }
+
+            Text {
+                horizontal-stretch: 1;
+                text: root.submenu == Submenu.quality ? "Quality" : root.submenu == Submenu.speed ? "Speed" : "Aspect ratio";
+                color: white;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+        }
+
+        if root.submenu == Submenu.quality: VerticalLayout {
+            for quality in PlayerState.qualities: MenuItem {
+                text: quality.label;
+                selected: quality.id == PlayerState.current-quality;
+                clicked => {
+                    if (!self.selected) {
+                        PlayerState.select-quality(quality.id);
+                    }
+                    root.close();
+                }
+            }
+
+            if !PlayerState.can-transcode: Rectangle {
+                height: note.preferred-height + 12px;
+
+                note := Text {
+                    x: 12px;
+                    width: parent.width - 24px;
+                    text: "The server doesn't let your account convert videos, so there is only the original.";
+                    color: #a0a0b0;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+            }
+        }
+
+        if root.submenu == Submenu.speed: VerticalLayout {
+            for speed in root.speeds: MenuItem {
+                text: speed.label;
+                selected: speed.id == round(PlayerState.playback-speed * 100);
+                clicked => {
+                    PlayerState.set-speed(speed.id / 100);
+                    root.close();
+                }
+            }
+        }
+
+        if root.submenu == Submenu.aspect: VerticalLayout {
+            for aspect in [AspectRatio.auto, AspectRatio.cover, AspectRatio.stretch]: MenuItem {
+                text: root.aspect-name(aspect);
+                selected: aspect == PlayerState.aspect;
+                clicked => {
+                    PlayerState.set-aspect(aspect);
+                    root.close();
+                }
+            }
+        }
+    }
+}

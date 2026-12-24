@@ -6,6 +6,8 @@ export enum Page {
     details,
     player,
     error,
+    settings,
+    profile,
 }
 
 // What the play button on a card starts.
@@ -62,6 +64,8 @@ export global AppState {
     callback back();
     callback home();
     callback retry();
+    callback open-settings();
+    callback open-profile();
     callback log-out();
 }
 
@@ -71,8 +75,31 @@ export global LoginState {
     callback login(string, string, string); // server, username, password
 }
 
+export global ProfileState {
+    in property <string> name;
+    in property <string> initial;
+    in property <image> picture;   // empty if there is none
+    in property <[Fact]> facts;
+}
+
+export global SettingsState {
+    // The indexes are positions in the lists on the settings page. After setting
+    // any of these, call `changed`.
+    in-out property <bool> autoplay;
+    in-out property <int> credits-index;
+    in-out property <int> remember-index;
+    in-out property <int> quality-index;
+    in-out property <int> buffer-index;
+    callback changed();
+
+    in property <[string]> qualities;
+    in property <[string]> buffers;
+    in property <bool> can-transcode;   // or else there is only one quality
+    in property <int> remembered;       // number of shows with remembered tracks
+    callback forget-tracks();
+}
+
 export global HomeState {
-    in property <string> user-name;
     in property <[CardRow]> rows;
 }
 
@@ -80,16 +107,14 @@ export global LibraryState {
     in property <string> title;
     // Only the cards near the visible part of the grid, in no particular order.
     in property <[Card]> cards;
-    in property <int> loaded;   // length of the whole grid
-    in property <int> total;    // including what "Load more" would add
-    in property <bool> loading-more;
+    in property <int> total;    // length of the whole grid
     in-out property <string> search;
     in-out property <int> sort-index;
+    in-out property <string> letter;   // "" for everything, or "#"
     // Kept here so that going back to a library doesn't jump to the top.
     in-out property <length> scroll;
 
     callback reload();
-    callback load-more();
     // The grid now shows this part, from the first position up to `end`.
     callback show-range(int, int);
 }

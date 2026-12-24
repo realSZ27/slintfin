@@ -7,7 +7,7 @@ use libmpv2::{
 };
 use slint::ComponentHandle;
 
-use crate::{App, PlayerState, TrackInfo};
+use crate::{App, PlayerState, TimeRange};
 
 /// Starts the thread that turns mpv property changes into Slint property
 /// updates. It uses its own client handle (own event queue).
@@ -32,98 +32,19 @@ fn push_volume(client: &Mpv, app_weak: &slint::Weak<App>) {
     });
 }
 
-fn tracks_model(tracks: Vec<(i32, String)>) -> slint::ModelRc<TrackInfo> {
-    let items: Vec<TrackInfo> = tracks
-        .into_iter()
-        .map(|(id, label)| TrackInfo {
-            id,
-            label: label.into(),
+/// The parts of the video that are in memory or on disk, from the JSON that mpv
+/// gives for `demuxer-cache-state`.
+fn cached_ranges(state: &str) -> Vec<TimeRange> {
+    let state: serde_json::Value = serde_json::from_str(state).unwrap_or_default();
+    let ranges = state["seekable-ranges"].as_array();
+    let ranges = ranges.into_iter().flatten().filter_map(|range| {
+        Some(TimeRange {
+            start: range["start"].as_f64()? as f32,
+            end: range["end"].as_f64()? as f32,
+            label: Default::default(),
         })
-        .collect();
-    slint::ModelRc::new(slint::VecModel::from(items))
-}
-
-/// Reads the track list through mpv's indexed sub-properties
-/// (`track-list/N/...`). libmpv2 7.0.1 cannot read node-typed properties
-/// (`PropertyData` has no node variant and `from_raw` hits `unimplemented!()`
-/// for them), so observing/reading `track-list` itself as a node must be
-/// avoided.
-fn push_tracks(client: &Mpv, app_weak: &slint::Weak<App>) {
-    let count = client.get_property::<i64>("track-list/count").unwrap_or(0);
-    let mut audio: Vec<(i32, String)> = Vec::new();
-    // id 0 means "off" (mapped to `sid=no` by the select callback)
-    let mut subs: Vec<(i32, String)> = vec![(0, "Off".to_string())];
-
-    for i in 0..count {
-        let get = |key: &str| {
-            client
-                .get_property::<String>(&format!("track-list/{i}/{key}"))
-                .ok()
-        };
-        let Some(kind) = get("type") else { continue };
-        let Ok(id) = client.get_property::<i64>(&format!("track-list/{i}/id")) else {
-            continue;
-        };
-
-        let parts: Vec<String> = [
-            get("lang"),
-            get("title"),
-            get("codec").map(|c| format!("({c})")),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
-        let label = if parts.is_empty() {
-            format!("Track {id}")
-        } else {
-            parts.join(" - ")
-        };
-
-        match kind.as_str() {
-            "audio" => audio.push((id as i32, label)),
-            "sub" => subs.push((id as i32, label)),
-            _ => {}
-        }
-    }
-
-    let _ = app_weak.upgrade_in_event_loop(move |app| {
-        app.global::<PlayerState>()
-            .set_audio_tracks(tracks_model(audio));
-        app.global::<PlayerState>()
-            .set_subtitle_tracks(tracks_model(subs));
     });
-}
-
-/// Loads the external subtitles of the file that was just opened. mpv downloads
-/// them before `sub-add` returns, so this has its own thread and client.
-fn add_subtitles(client: &Mpv) {
-    let subtitles = std::mem::take(&mut *super::SUBTITLES.lock().unwrap());
-    if subtitles.is_empty() {
-        return;
-    }
-    let path = client.get_property::<String>("path").ok();
-    let client = match client.create_client(None) {
-        Ok(client) => client,
-        Err(e) => return eprintln!("mpv: no client for subtitles: {e}"),
-    };
-    std::thread::spawn(move || {
-        for subtitle in subtitles {
-            // Something else may be playing by now.
-            if client.get_property::<String>("path").ok() != path {
-                return;
-            }
-            let flag = if subtitle.select { "select" } else { "auto" };
-            let args = [&subtitle.url, flag, &subtitle.title, &subtitle.language];
-            if let Err(e) = client.command("sub-add", &args) {
-                eprintln!("could not load subtitle {}: {e}", subtitle.title);
-            }
-        }
-    });
-}
-
-/// `aid`/`sid` are "no", "auto" or a number; map anything non-numeric to 0.
-fn parse_track_id(s: &str) -> i32 {
-    s.parse().unwrap_or(0)
+    ranges.collect()
 }
 
 fn run_event_loop(client: Mpv, app_weak: slint::Weak<App>) {
@@ -138,12 +59,8 @@ fn run_event_loop(client: Mpv, app_weak: slint::Weak<App>) {
         ("pause", Format::String),
         ("media-title", Format::String),
         ("speed", Format::Double),
-        // Currently selected tracks ("no", or a track id)
-        ("aid", Format::String),
-        ("sid", Format::String),
-        // Observed only as a change signal; the string payload is ignored
-        // and the list is re-read through `track-list/N/...`.
-        ("track-list", Format::String),
+        // A node, but as a string it is JSON.
+        ("demuxer-cache-state", Format::String),
     ]
     .into_iter()
     .enumerate()
@@ -214,36 +131,20 @@ fn run_event_loop(client: Mpv, app_weak: slint::Weak<App>) {
                         app.global::<PlayerState>().set_playback_speed(v as f32);
                     });
                 }
-                ("aid", PropertyData::Str(s)) => {
-                    let id = parse_track_id(s);
+                ("demuxer-cache-state", change) => {
+                    let ranges = match change {
+                        PropertyData::Str(state) => cached_ranges(state),
+                        _ => vec![],
+                    };
                     let _ = app_weak.upgrade_in_event_loop(move |app| {
-                        app.global::<PlayerState>().set_current_audio_id(id)
+                        let ranges = slint::ModelRc::new(slint::VecModel::from(ranges));
+                        app.global::<PlayerState>().set_buffered(ranges);
                     });
                 }
-                ("aid", _) => {
-                    let _ = app_weak.upgrade_in_event_loop(|app| {
-                        app.global::<PlayerState>().set_current_audio_id(0)
-                    });
-                }
-                ("sid", PropertyData::Str(s)) => {
-                    let id = parse_track_id(s);
-                    let _ = app_weak.upgrade_in_event_loop(move |app| {
-                        app.global::<PlayerState>().set_current_subtitle_id(id)
-                    });
-                }
-                ("sid", _) => {
-                    let _ = app_weak.upgrade_in_event_loop(|app| {
-                        app.global::<PlayerState>().set_current_subtitle_id(0)
-                    });
-                }
-                ("track-list", _) => push_tracks(&client, &app_weak),
                 _ => {}
             },
 
-            Some(Ok(Event::FileLoaded)) => {
-                push_tracks(&client, &app_weak);
-                add_subtitles(&client);
-            }
+            Some(Ok(Event::FileLoaded)) => super::tracks::file_loaded(&client),
 
             // Volume event is not emitted when changing from undefined
             // to some number, so we workaround.
@@ -271,5 +172,19 @@ fn run_event_loop(client: Mpv, app_weak: slint::Weak<App>) {
         if app_weak.upgrade_in_event_loop(|_| {}).is_err() {
             break;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cache_state() {
+        let state = r#"{"cache-end":9.5,"seekable-ranges":[{"start":1.0,"end":9.5}]}"#;
+        let ranges = cached_ranges(state);
+        assert_eq!(ranges.len(), 1);
+        assert_eq!((ranges[0].start, ranges[0].end), (1.0, 9.5));
+        assert!(cached_ranges("").is_empty());
     }
 }

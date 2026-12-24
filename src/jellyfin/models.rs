@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+use chrono::{DateTime, FixedOffset};
 use jellyfin_api::models as dto;
 use uuid::Uuid;
 
@@ -28,18 +29,26 @@ pub struct User {
     pub id: Uuid,
     pub name: String,
     pub is_admin: bool,
+    /// Whether the server may convert videos for this user.
+    pub can_transcode: bool,
+    pub last_login: Option<DateTime<FixedOffset>>,
+    /// Changes whenever the profile picture does.
+    pub(super) image_tag: Option<String>,
 }
 
 impl User {
     pub(super) fn from_dto(user: dto::UserDto) -> Result<Self> {
+        let policy = user.policy.flatten();
+        let policy = policy.as_ref();
         Ok(User {
             id: user.id.ok_or_else(|| Error::missing("Id"))?,
             name: user.name.flatten().unwrap_or_default(),
-            is_admin: user
-                .policy
-                .flatten()
-                .and_then(|p| p.is_administrator)
-                .unwrap_or(false),
+            is_admin: policy.and_then(|p| p.is_administrator).unwrap_or(false),
+            can_transcode: policy
+                .and_then(|p| p.enable_video_playback_transcoding)
+                .unwrap_or(true),
+            last_login: user.last_login_date.flatten(),
+            image_tag: user.primary_image_tag.flatten(),
         })
     }
 }

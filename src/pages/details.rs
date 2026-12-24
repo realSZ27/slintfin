@@ -4,22 +4,30 @@ use chrono::{Datelike, NaiveDate};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use uuid::Uuid;
 
-use super::{Ctx, Load, cards, images, load_item};
+use super::{Ctx, Load, cards, images, load_item, tracks};
 use crate::jellyfin::{
     Children, Client, Details, ImageRef, Item, ItemKind, MediaPage, MediaSource, Person, Result,
     Stream, StreamKind, Tracks,
 };
-use crate::{App, AppState, Card, DetailsState, Fact, Link, MediaInfo, Page};
+use crate::{App, AppState, Card, DetailsState, Fact, Link, MediaInfo, Page, locale};
 
 const MAX_CAST: usize = 30;
 /// Length of the rows with other episodes and similar titles.
 const MAX_MORE: usize = 24;
 
 /// The item on the page.
-#[derive(Default)]
 pub struct Shown {
-    id: Uuid,
+    item: Item,
     sources: Vec<MediaSource>,
+    /// The selection.
+    tracks: Tracks,
+}
+
+impl Ctx {
+    fn shown_id(&self) -> Option<Uuid> {
+        let shown = self.0.details.lock().unwrap();
+        shown.as_ref().map(|shown| shown.item.id)
+    }
 }
 
 pub fn bind(app: &App, ctx: &Ctx) {
@@ -27,7 +35,7 @@ pub fn bind(app: &App, ctx: &Ctx) {
     state.on_set_played({
         let ctx = ctx.clone();
         move |played| {
-            let id = ctx.0.details.lock().unwrap().id;
+            let Some(id) = ctx.shown_id() else { return };
             // Loads the page again: this also changes the play button, and the
             // episodes of a series.
             ctx.run(false, move |load, client| async move {
@@ -40,7 +48,7 @@ pub fn bind(app: &App, ctx: &Ctx) {
         let ctx = ctx.clone();
         move |favorite| {
             let Some(client) = ctx.client() else { return };
-            let id = ctx.0.details.lock().unwrap().id;
+            let Some(id) = ctx.shown_id() else { return };
             let load = ctx.current_load();
             ctx.rt().spawn(async move {
                 match client.set_favorite(id, favorite).await {
@@ -57,17 +65,21 @@ pub fn bind(app: &App, ctx: &Ctx) {
         move || {
             let Some(app) = ctx.app() else { return };
             let version = app.global::<DetailsState>().get_version_index();
-            if let Some(source) = ctx.0.details.lock().unwrap().sources.get(version as usize) {
-                show_version(&app, source, None);
+            let mut shown = ctx.0.details.lock().unwrap();
+            let Some(shown) = &mut *shown else { return };
+            if let Some(source) = shown.sources.get(version as usize) {
+                let tracks = tracks::initial(&ctx, &shown.item, source);
+                show_version(&app, source, &tracks);
+                tracks::pick(&ctx, &shown.item, source, &tracks, &tracks);
+                shown.tracks = tracks;
             }
-            remember_tracks(&app, &ctx);
         }
     });
     state.on_track_selected({
         let ctx = ctx.clone();
         move || {
             if let Some(app) = ctx.app() {
-                remember_tracks(&app, &ctx);
+                pick_tracks(&app, &ctx);
             }
         }
     });
@@ -125,7 +137,7 @@ pub async fn load(load: Load, client: Client, page: MediaPage) -> Result<()> {
         let item = shown;
         show_text(app, &item, &details);
         show_play_button(app, &item, target.as_ref());
-        show_versions(app, &ctx, item.id, details.sources);
+        show_versions(app, &ctx, item, details.sources);
 
         let state = app.global::<DetailsState>();
         state.set_children_title(children_title.into());
@@ -243,35 +255,36 @@ fn show_play_button(app: &App, item: &Item, target: Option<&Item>) {
 }
 
 /// Fills the track selection with what was picked last time, or the defaults.
-fn show_versions(app: &App, ctx: &Ctx, id: Uuid, sources: Vec<MediaSource>) {
+fn show_versions(app: &App, ctx: &Ctx, item: Item, sources: Vec<MediaSource>) {
     let state = app.global::<DetailsState>();
-    let picked = ctx.0.tracks.lock().unwrap().get(&id).cloned();
-    let version = picked
-        .as_ref()
+    let version = tracks::picked(ctx, item.id)
         .and_then(|tracks| sources.iter().position(|source| source.id == tracks.source));
     let names = sources.iter().map(|source| source.name.as_str().into());
     state.set_versions(model(names));
     state.set_version_index(version.unwrap_or(0) as i32);
-    match sources.get(version.unwrap_or(0)) {
-        // The file that was picked may be gone.
-        Some(source) => show_version(app, source, picked.filter(|_| version.is_some())),
+    let tracks = match sources.get(version.unwrap_or(0)) {
+        Some(source) => {
+            let tracks = tracks::initial(ctx, &item, source);
+            show_version(app, source, &tracks);
+            tracks
+        }
         None => {
             state.set_video(Default::default());
             state.set_audio_tracks(ModelRc::default());
             state.set_subtitle_tracks(ModelRc::default());
             state.set_media_info(ModelRc::default());
+            Tracks::default()
         }
-    }
-    *ctx.0.details.lock().unwrap() = Shown { id, sources };
+    };
+    *ctx.0.details.lock().unwrap() = Some(Shown {
+        item,
+        sources,
+        tracks,
+    });
 }
 
-fn show_version(app: &App, source: &MediaSource, picked: Option<Tracks>) {
+fn show_version(app: &App, source: &MediaSource, tracks: &Tracks) {
     let state = app.global::<DetailsState>();
-    let tracks = picked.unwrap_or_else(|| Tracks {
-        source: source.id.clone(),
-        audio: source.default_audio,
-        subtitle: source.default_subtitle,
-    });
     let video = source.streams(StreamKind::Video).next();
     let video = video.map(|stream| stream.title.as_str());
     state.set_video(video.unwrap_or_default().into());
@@ -309,9 +322,10 @@ fn audio_choices(source: &MediaSource) -> Vec<&Stream> {
 }
 
 /// Keeps the selection for the player, and for coming back to the page.
-fn remember_tracks(app: &App, ctx: &Ctx) {
+fn pick_tracks(app: &App, ctx: &Ctx) {
     let state = app.global::<DetailsState>();
-    let shown = ctx.0.details.lock().unwrap();
+    let mut shown = ctx.0.details.lock().unwrap();
+    let Some(shown) = &mut *shown else { return };
     let Some(source) = shown.sources.get(state.get_version_index() as usize) else {
         return;
     };
@@ -325,7 +339,8 @@ fn remember_tracks(app: &App, ctx: &Ctx) {
         audio: audio.map(|stream| stream.index),
         subtitle: subtitle.map(|stream| stream.index),
     };
-    ctx.0.tracks.lock().unwrap().insert(shown.id, tracks);
+    tracks::pick(ctx, &shown.item, source, &shown.tracks, &tracks);
+    shown.tracks = tracks;
 }
 
 fn media_info(source: &MediaSource) -> Vec<MediaInfo> {
@@ -499,7 +514,7 @@ fn fact(label: &str, value: Option<String>) -> Option<Fact> {
 }
 
 /// "18 October 2005"
-fn long_date(date: NaiveDate) -> String {
+pub fn long_date(date: NaiveDate) -> String {
     date.format("%-d %B %Y").to_string()
 }
 
@@ -518,7 +533,7 @@ fn years(item: &Item, details: &Details) -> Option<String> {
 fn ends_at(item: &Item) -> Option<String> {
     let runtime = item.runtime.filter(|_| cards::is_video(item.kind))?;
     let end = chrono::Local::now() + runtime.saturating_sub(item.user_data.position);
-    Some(format!("Ends at {}", end.format("%H:%M")))
+    Some(format!("Ends at {}", locale::time_of_day(end)))
 }
 
 fn file_size(bytes: i64) -> String {

@@ -1,0 +1,147 @@
+import { ComboBox, ScrollView } from "std-widgets.slint";
+import { AppState, SettingsState } from "../globals/app-state.slint";
+import { Heading } from "../components/card-list.slint";
+import { ActionButton } from "../components/icon-button.slint";
+import { PageHeader } from "../components/page-header.slint";
+import { Toggle } from "../components/toggle.slint";
+
+// A name and an explanation, with the control for it on the right.
+component Setting inherits Rectangle {
+    in property <string> name;
+    in property <string> description;
+
+    border-radius: 6px;
+    background: #ffffff0c;
+
+    HorizontalLayout {
+        padding: 12px;
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 24px;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+
+            Text {
+                text: root.name;
+                color: white;
+                font-weight: 600;
+            }
+
+            Text {
+                text: root.description;
+                color: #a0a0b0;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            @children
+        }
+    }
+}
+
+component Choice inherits ComboBox {
+    width: 230px;
+    selected => { SettingsState.changed(); }
+}
+
+export component SettingsPage inherits Rectangle {
+    VerticalLayout {
+        PageHeader { title: "Settings"; }
+
+        ScrollView {
+            content-width: self.visible-width;
+            content-height: column.preferred-height;
+
+            column := VerticalLayout {
+                x: 0px;
+                width: min(parent.visible-width, 760px);
+                padding: 16px;
+                padding-top: 0px;
+                spacing: 8px;
+                alignment: start;
+
+                Heading { text: "Episodes"; }
+
+                Setting {
+                    name: "Play the next episode automatically";
+                    description: "When an episode ends. Otherwise, the player closes.";
+
+                    Toggle {
+                        label: "Play the next episode automatically";
+                        checked <=> SettingsState.autoplay;
+                        toggled => { SettingsState.changed(); }
+                    }
+                }
+
+                Setting {
+                    name: "During the credits, show";
+                    description: "\"Skip credits\" only appears if something comes after them.";
+
+                    Choice {
+                        accessible-label: "During the credits, show";
+                        // Same order as CREDITS in src/pages/settings.rs.
+                        model: ["Next episode and skip credits", "Only next episode", "Only skip credits"];
+                        current-index <=> SettingsState.credits-index;
+                    }
+                }
+
+                Heading { text: "Audio and subtitles"; }
+
+                Setting {
+                    name: "Remember audio and subtitles";
+                    description: "What you pick for one episode is used for the others as well, even if their tracks are named or sorted differently.";
+
+                    Choice {
+                        accessible-label: "Remember audio and subtitles";
+                        // Same order as REMEMBER in src/pages/settings.rs.
+                        model: ["For each show", "For each season", "Off"];
+                        current-index <=> SettingsState.remember-index;
+                    }
+                }
+
+                Setting {
+                    name: "Remembered choices";
+                    description: SettingsState.remembered == 0 ? "None yet" : SettingsState.remembered == 1 ? "For 1 show or season" : "For \{SettingsState.remembered} shows or seasons";
+
+                    ActionButton {
+                        text: "Forget all";
+                        enabled: SettingsState.remembered > 0;
+                        clicked => { SettingsState.forget-tracks(); }
+                    }
+                }
+
+                Heading { text: "Streaming"; }
+
+                Setting {
+                    name: "Quality";
+                    description: SettingsState.can-transcode ? "The server converts videos with a higher bitrate, to a resolution that fits. Changing it in the player changes it here, too." : "The server doesn't let your account convert videos, so you always get the original.";
+
+                    Choice {
+                        accessible-label: "Quality";
+                        enabled: SettingsState.can-transcode;
+                        model: SettingsState.qualities;
+                        current-index <=> SettingsState.quality-index;
+                    }
+                }
+
+                Setting {
+                    name: "Buffer";
+                    description: "How much video to download ahead. A larger buffer helps with a bad connection, but uses that much more memory.";
+
+                    Choice {
+                        accessible-label: "Buffer";
+                        model: SettingsState.buffers;
+                        current-index <=> SettingsState.buffer-index;
+                    }
+                }
+            }
+        }
+    }
+}

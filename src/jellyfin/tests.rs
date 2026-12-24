@@ -8,6 +8,7 @@ use super::{
     client::auth_header,
     models::{from_ticks, to_ticks},
     playback::mpv_track,
+    preview::segments_from_dto,
     *,
 };
 
@@ -151,6 +152,18 @@ async fn demo_server() {
     };
     let page = client.items(movies, &query).await.unwrap();
     println!("{} movies", page.total);
+    let with_letter = async |letter| {
+        let letter = Some(letter);
+        let query = ItemQuery {
+            letter,
+            ..Default::default()
+        };
+        client.items(movies, &query).await.unwrap()
+    };
+    for item in with_letter(Letter::Letter('B')).await.items {
+        assert!(item.name.to_uppercase().contains('B'));
+    }
+    assert!(with_letter(Letter::Other).await.total < page.total);
     assert!(page.items.len() <= 2);
     assert!(page.items.iter().all(|item| item.kind == ItemKind::Movie));
     let movie = client.media_page(page.items[0].id).await.unwrap();
@@ -186,9 +199,11 @@ async fn demo_server() {
     };
     let episode = client.media_page(episodes[0].id).await.unwrap().item;
     println!("{}", episode.full_title());
+    let next = client.next_episode(&episode).await.unwrap();
+    assert_eq!(next.map(|e| e.id), episodes.get(1).map(|e| e.id));
 
     for id in [movie.item.id, episode.id] {
-        let playback = client.playback(id, None).await.unwrap();
+        let playback = client.playback(id, None, None).await.unwrap();
         println!("{:?}", playback.method);
         let response = reqwest::Client::new()
             .get(&playback.url)
@@ -202,6 +217,11 @@ async fn demo_server() {
             response.headers().get("content-type")
         );
         assert!(response.status().is_success());
+        println!("{:?}", client.segments(&playback).await.unwrap());
+        if let Some(trickplay) = &playback.trickplay {
+            let sheet = client.trickplay_sheet(trickplay, 0).await.unwrap();
+            println!("{trickplay:?}, {} bytes", sheet.len());
+        }
 
         let position = Duration::from_secs(60);
         playback.report_started(Duration::ZERO).await.unwrap();
@@ -241,33 +261,29 @@ fn external_subtitles() {
         media_streams: Some(Some(vec![stream(0, true), stream(3, false)])),
         ..Default::default()
     };
-    let direct = client().external_subtitles(&source, PlayMethod::DirectPlay, Some(0));
+    let direct = client().subtitle_files(&source, PlayMethod::DirectPlay);
     assert_eq!(direct.len(), 1);
-    assert_eq!(direct[0].url, "http://host/jf/sub/0?ApiKey=x");
-    assert!(direct[0].select);
-    let transcode = client().external_subtitles(&source, PlayMethod::Transcode, Some(0));
+    assert_eq!(direct[&0].url, "http://host/jf/sub/0?ApiKey=x");
+    let transcode = client().subtitle_files(&source, PlayMethod::Transcode);
     assert_eq!(transcode.len(), 2);
-    assert!(!transcode[1].select);
 }
 
 #[test]
 fn mpv_track_numbers() {
-    use dto::MediaStreamType::{Audio, Subtitle, Video};
-    let stream = |index, kind, external| dto::MediaStream {
-        r#type: Some(kind),
-        index: Some(index),
-        is_external: Some(external),
-        ..Default::default()
+    use StreamKind::{Audio, Subtitle, Video};
+    let stream = |index, kind, external| Stream {
+        external,
+        ..Stream::new(index, kind)
     };
     // The server puts external streams first.
-    let source = dto::MediaSourceInfo {
-        media_streams: Some(Some(vec![
+    let source = MediaSource {
+        streams: vec![
             stream(0, Subtitle, true),
             stream(1, Video, false),
             stream(2, Audio, false),
             stream(3, Audio, false),
             stream(4, Subtitle, false),
-        ])),
+        ],
         ..Default::default()
     };
     assert_eq!(mpv_track(&source, 3, Audio), Some(2));
@@ -304,4 +320,56 @@ fn details() {
     assert_eq!(details.original_title, None);
     // The cast list still needs them.
     assert_eq!(item.people.unwrap().unwrap().len(), 3);
+}
+
+#[test]
+fn trickplay_thumbnails() {
+    let info = |width| {
+        let info = dto::TrickplayInfoDto {
+            width: Some(width),
+            height: Some(180),
+            tile_width: Some(10),
+            tile_height: Some(10),
+            thumbnail_count: Some(150),
+            interval: Some(10_000),
+            ..Default::default()
+        };
+        (width.to_string(), info)
+    };
+    let get = |source: &str, widths: &[i32]| {
+        let resolutions = widths.iter().map(|width| info(*width)).collect();
+        Trickplay::from_dto(Uuid::nil(), source, [("a".into(), resolutions)].into())
+    };
+    assert_eq!(get("a", &[640, 160, 320]).unwrap().width, 320);
+    assert_eq!(get("a", &[160, 240]).unwrap().width, 240);
+    assert_eq!(get("a", &[]), None);
+    assert_eq!(get("b", &[320]), None);
+
+    let trickplay = get("a", &[320]).unwrap();
+    let at = |seconds| {
+        let thumbnail = trickplay.thumbnail(Duration::from_secs(seconds));
+        (thumbnail.sheet, thumbnail.x, thumbnail.y)
+    };
+    assert_eq!(at(9), (0, 0, 0));
+    assert_eq!(at(125), (0, 640, 180));
+    assert_eq!(at(1000), (1, 0, 0));
+    // Past the end: the last one.
+    assert_eq!(at(99_999), (1, 2880, 720));
+}
+
+#[test]
+fn unusable_segments_are_skipped() {
+    let segment = |kind, start, end| dto::MediaSegmentDto {
+        r#type: Some(kind),
+        start_ticks: Some(start),
+        end_ticks: Some(end),
+        ..Default::default()
+    };
+    let segments = segments_from_dto(vec![
+        segment(SegmentKind::Intro, 10_000_000, 20_000_000),
+        segment(SegmentKind::Unknown, 0, 20_000_000),
+        segment(SegmentKind::Outro, 20_000_000, 20_000_000),
+    ]);
+    assert_eq!(segments.len(), 1);
+    assert_eq!(segments[0].start, Duration::from_secs(1));
 }

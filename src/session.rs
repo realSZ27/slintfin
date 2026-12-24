@@ -3,8 +3,8 @@
 use slint::ComponentHandle;
 
 use crate::jellyfin::{Client, Device, Result, Server};
-use crate::pages::{Ctx, Route};
-use crate::{App, AppState, HomeState, LoginState, Page, storage};
+use crate::pages::{Ctx, Route, profile};
+use crate::{App, AppState, LoginState, Page, storage};
 
 /// Shows the home page if there is a saved session, or else the login page.
 /// If the token no longer works, loading the home page ends up at the login.
@@ -35,9 +35,7 @@ pub fn bind(app: &App, ctx: &Ctx) {
                     app.global::<LoginState>().set_loading(false);
                     match result {
                         Ok(client) => {
-                            if let Err(e) = storage::save_session(client.session()) {
-                                eprintln!("could not save the session: {e}");
-                            }
+                            storage::save_session(client.session());
                             enter(&ctx, client);
                         }
                         Err(e) => app.global::<LoginState>().set_error(e.to_string().into()),
@@ -60,8 +58,7 @@ pub fn bind(app: &App, ctx: &Ctx) {
 
 fn enter(ctx: &Ctx, client: Client) {
     if let Some(app) = ctx.app() {
-        let name = client.session().user_name.as_str();
-        app.global::<HomeState>().set_user_name(name.into());
+        profile::show_name(&app, &client.session().user_name);
     }
     ctx.set_client(Some(client));
     ctx.reset(Route::Home);

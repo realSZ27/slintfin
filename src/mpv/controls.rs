@@ -3,7 +3,7 @@
 use libmpv2::Mpv;
 use slint::ComponentHandle;
 
-use crate::{App, PlayerState};
+use crate::{App, AspectRatio, PlayerState};
 
 /// Connects the Slint callbacks (pause, seek, tracks, ...) to mpv.
 pub fn bind_controls(app: &App, mpv: &'static Mpv) {
@@ -36,23 +36,42 @@ pub fn bind_controls(app: &App, mpv: &'static Mpv) {
             eprintln!("set volume failed: {e}");
         }
     });
-    // id <= 0 means "off" (`no`); otherwise the mpv track id.
-    player.on_select_audio(move |id| set_track(mpv, "aid", id));
-    player.on_select_subtitle(move |id| set_track(mpv, "sid", id));
     player.on_set_speed(move |val| {
         if let Err(e) = mpv.set_property("speed", val as f64) {
             eprintln!("set speed failed: {e}");
         }
     });
-}
-
-fn set_track(mpv: &Mpv, prop: &str, id: i32) {
-    let value = if id <= 0 {
-        "no".to_string()
-    } else {
-        id.to_string()
-    };
-    if let Err(e) = mpv.set_property(prop, value) {
-        eprintln!("setting {prop} failed: {e}");
-    }
+    player.on_set_subtitle_delay({
+        let app = app.as_weak();
+        move |seconds| {
+            // Without this, steps of 0.1 add up to 0.30000001.
+            let seconds = (seconds as f64 * 10.0).round() / 10.0;
+            if let Err(e) = mpv.set_property("sub-delay", seconds) {
+                return eprintln!("set subtitle delay failed: {e}");
+            }
+            if let Some(app) = app.upgrade() {
+                app.global::<PlayerState>()
+                    .set_subtitle_delay(seconds as f32);
+            }
+        }
+    });
+    player.on_set_aspect({
+        let app = app.as_weak();
+        move |aspect| {
+            let (keep, crop) = match aspect {
+                AspectRatio::Auto => ("yes", 0.0),
+                AspectRatio::Cover => ("yes", 1.0),
+                AspectRatio::Stretch => ("no", 0.0),
+            };
+            let result = mpv
+                .set_property("keepaspect", keep)
+                .and_then(|()| mpv.set_property("panscan", crop));
+            if let Err(e) = result {
+                return eprintln!("set aspect ratio failed: {e}");
+            }
+            if let Some(app) = app.upgrade() {
+                app.global::<PlayerState>().set_aspect(aspect);
+            }
+        }
+    });
 }

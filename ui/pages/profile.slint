@@ -1,0 +1,72 @@
+import { AppState, ProfileState } from "../globals/app-state.slint";
+import { ActionButton, Icons } from "../components/icon-button.slint";
+import { PageHeader } from "../components/page-header.slint";
+import { Avatar } from "../components/user-menu.slint";
+
+export component ProfilePage inherits Rectangle {
+    VerticalLayout {
+        alignment: start;
+
+        PageHeader { title: "Profile"; }
+
+        HorizontalLayout {
+            padding: 16px;
+            spacing: 32px;
+
+            VerticalLayout {
+                alignment: start;
+
+                Avatar { size: 140px; }
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: start;
+                spacing: 8px;
+
+                Text {
+                    text: ProfileState.name;
+                    color: white;
+                    font-size: 26px;
+                    font-weight: 700;
+                    overflow: elide;
+                }
+
+                for fact in ProfileState.facts: HorizontalLayout {
+                    spacing: 8px;
+
+                    Text {
+                        width: 130px;
+                        text: fact.label;
+                        color: #a0a0b0;
+                    }
+
+                    Text {
+                        horizontal-stretch: 1;
+                        text: fact.value;
+                        color: white;
+                        overflow: elide;
+                    }
+                }
+
+                HorizontalLayout {
+                    alignment: start;
+                    padding-top: 16px;
+                    spacing: 8px;
+
+                    ActionButton {
+                        icon: Icons.settings;
+                        text: "Settings";
+                        clicked => { AppState.open-settings(); }
+                    }
+
+                    ActionButton {
+                        icon: Icons.log-out;
+                        text: "Sign out";
+                        clicked => { AppState.log-out(); }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,108 @@
+//! The settings page. Changes apply, and are saved, right away.
+
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+
+use super::{Ctx, Load, tracks};
+use crate::jellyfin::{Client, Result};
+use crate::settings::{Credits, QUALITIES, RememberTracks, Settings};
+use crate::{App, AppState, Page, SettingsState, mpv, storage};
+
+/// In the order of the lists in `ui/pages/settings.slint`.
+const CREDITS: [Credits; 3] = [Credits::Both, Credits::NextEpisode, Credits::Skip];
+const REMEMBER: [RememberTracks; 3] = [
+    RememberTracks::Show,
+    RememberTracks::Season,
+    RememberTracks::Off,
+];
+const BUFFERS: [i32; 6] = [32, 64, 128, 256, 512, 1024];
+
+pub fn bind(app: &App, ctx: &Ctx) {
+    let state = app.global::<SettingsState>();
+    let names = QUALITIES.iter().map(|(_, name)| SharedString::from(*name));
+    state.set_qualities(ModelRc::new(VecModel::from_iter(names)));
+    let sizes = BUFFERS.map(|size| match size {
+        1024.. => SharedString::from(format!("{} GB", size / 1024)),
+        size => format!("{size} MB").into(),
+    });
+    state.set_buffers(ModelRc::new(VecModel::from_iter(sizes)));
+
+    let settings = ctx.0.settings.lock().unwrap().clone();
+    mpv::set_buffer(ctx.0.mpv, settings.buffer);
+    show(app, &settings);
+
+    state.on_changed({
+        let ctx = ctx.clone();
+        move || {
+            let Some(app) = ctx.app() else { return };
+            let state = app.global::<SettingsState>();
+            change(&ctx, |settings| read(&state, settings));
+        }
+    });
+    state.on_forget_tracks({
+        let ctx = ctx.clone();
+        move || {
+            tracks::forget(&ctx);
+            if let Some(app) = ctx.app() {
+                app.global::<SettingsState>().set_remembered(0);
+            }
+        }
+    });
+}
+
+/// Changes the settings from anywhere in the app.
+pub fn change(ctx: &Ctx, change: impl FnOnce(&mut Settings)) {
+    let mut settings = ctx.0.settings.lock().unwrap();
+    let before = settings.clone();
+    change(&mut settings);
+    if *settings == before {
+        return;
+    }
+    storage::save(storage::SETTINGS, &*settings);
+    if settings.buffer != before.buffer {
+        mpv::set_buffer(ctx.0.mpv, settings.buffer);
+    }
+    if let Some(app) = ctx.app() {
+        show(&app, &settings);
+    }
+}
+
+fn show(app: &App, settings: &Settings) {
+    let state = app.global::<SettingsState>();
+    let quality = QUALITIES
+        .iter()
+        .position(|(limit, _)| *limit == settings.max_bitrate);
+    state.set_autoplay(settings.autoplay);
+    state.set_credits_index(index(&CREDITS, &settings.credits));
+    state.set_remember_index(index(&REMEMBER, &settings.remember_tracks));
+    state.set_quality_index(quality.unwrap_or(0) as i32);
+    state.set_buffer_index(index(&BUFFERS, &settings.buffer));
+}
+
+/// The lists always have a selection, so the indexes are valid.
+fn read(state: &SettingsState, settings: &mut Settings) {
+    settings.autoplay = state.get_autoplay();
+    settings.credits = CREDITS[state.get_credits_index() as usize];
+    settings.remember_tracks = REMEMBER[state.get_remember_index() as usize];
+    settings.max_bitrate = QUALITIES[state.get_quality_index() as usize].0;
+    // A size that isn't in the list, from editing the file, shows as -1.
+    if let Some(buffer) = BUFFERS.get(state.get_buffer_index() as usize) {
+        settings.buffer = *buffer;
+    }
+}
+
+fn index<T: PartialEq>(choices: &[T], value: &T) -> i32 {
+    let position = choices.iter().position(|choice| choice == value);
+    position.map_or(-1, |position| position as i32)
+}
+
+pub async fn load(load: Load, client: Client) -> Result<()> {
+    let can_transcode = client.user().await?.can_transcode;
+    let ctx = load.ctx.clone();
+    load.ui(move |app| {
+        let state = app.global::<SettingsState>();
+        state.set_can_transcode(can_transcode);
+        state.set_remembered(tracks::groups(&ctx) as i32);
+        app.global::<AppState>().set_page(Page::Settings);
+    });
+    Ok(())
+}
