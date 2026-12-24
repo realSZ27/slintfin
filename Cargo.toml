@@ -1,6 +1,6 @@
 [package]
-name = "slint-jellyfin"
-version = "0.2.1"
+name = "Slintfin"
+version = "0.2.2"
 edition = "2024"
 
 [workspace]
@@ -33,6 +33,7 @@ libc = "0.2"
 
 [build-dependencies]
 slint-build = "1.19.0"
+winresource = "0.1"
 
 # Decoding images is painfully slow without optimizations.
 [profile.dev.package.image]
