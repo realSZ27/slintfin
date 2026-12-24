@@ -141,6 +141,21 @@ export component SettingsPage inherits Rectangle {
                         current-index <=> SettingsState.buffer-index;
                     }
                 }
+
+                Heading { text: "Video"; }
+
+                Setting {
+                    name: "Renderer";
+                    description: SettingsState.can-choose-renderer ? "What mpv draws the video with. gpu-next is newer, and can look better. If the picture is wrong, go back to gpu." : "What mpv draws the video with. Choosing it needs libmpv 0.43 or newer.";
+
+                    Choice {
+                        accessible-label: "Renderer";
+                        enabled: SettingsState.can-choose-renderer;
+                        // Same order as RENDERERS in src/pages/settings.rs.
+                        model: ["gpu (default)", "gpu-next"];
+                        current-index <=> SettingsState.renderer-index;
+                    }
+                }
             }
         }
     }

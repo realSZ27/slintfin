@@ -1,5 +1,7 @@
 //! The user's settings. The page for them is in `src/pages/settings.rs`.
 
+use std::ffi::CStr;
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -13,6 +15,7 @@ pub struct Settings {
     pub max_bitrate: Option<i32>,
     /// How much video mpv downloads ahead, in MiB.
     pub buffer: i32,
+    pub renderer: Renderer,
 }
 
 /// What the player offers during the credits.
@@ -35,6 +38,25 @@ pub enum RememberTracks {
     Off,
 }
 
+/// The part of mpv that draws the video.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Renderer {
+    Gpu,
+    /// Newer, and meant to replace the other one.
+    GpuNext,
+}
+
+impl Renderer {
+    /// What mpv calls it.
+    pub fn name(self) -> &'static CStr {
+        match self {
+            Renderer::Gpu => c"gpu",
+            Renderer::GpuNext => c"gpu-next",
+        }
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Settings {
@@ -43,6 +65,7 @@ impl Default for Settings {
             remember_tracks: RememberTracks::Show,
             max_bitrate: None,
             buffer: 64,
+            renderer: Renderer::Gpu,
         }
     }
 }

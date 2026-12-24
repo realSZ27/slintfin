@@ -4998,6 +4998,7 @@ dependencies = [
  "keepawake",
  "libc",
  "libmpv2",
+ "libmpv2-sys",
  "reqwest",
  "serde",
  "serde_json",

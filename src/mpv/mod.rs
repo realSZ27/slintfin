@@ -27,7 +27,7 @@ SOFTWARE.
 //! ---------------------------
 //! * `Mpv` is `Send + Sync` and `Mpv::with_initializer()` already calls
 //!   `mpv_initialize()`. There is no separate `initialize()` any more.
-//! * `RenderContext<'a>` borrows `&'a Mpv`, and Slint's rendering notifier must
+//! * `RenderContext` needs the `Mpv` to outlive it, and Slint's rendering notifier must
 //!   be `'static`. Instead of transmuting the lifetime, the `Mpv` is leaked with
 //!   `Box::leak`, which gives a genuine `&'static Mpv`. The render context is
 //!   still dropped explicitly in `RenderingTeardown`, on the GL thread, with the
@@ -41,12 +41,14 @@ SOFTWARE.
 //! * The update callback only captures a `slint::Weak<App>` (which is `Send`)
 //!   and hops to the Slint event loop to call `request_redraw()`.
 //!
+//! * [`context`]: mpv's API for drawing with OpenGL
 //! * [`controls`]: UI callbacks -> mpv
 //! * [`events`]: mpv property changes -> UI
 //! * [`render`]: mpv video -> Slint image
 //! * [`tracks`]: which audio and subtitles are playing
 //! * [`stats`]: numbers about the playback
 
+mod context;
 mod controls;
 mod events;
 mod gl;
@@ -54,9 +56,10 @@ mod render;
 mod stats;
 mod tracks;
 
+pub use context::can_choose_renderer;
 pub use controls::bind_controls;
 pub use events::spawn_event_thread;
-pub use render::install_renderer;
+pub use render::{install_renderer, set_renderer};
 pub use stats::stats;
 pub use tracks::{ExternalSubtitle, Subtitle, select_tracks};
 

@@ -4,7 +4,7 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use super::{Ctx, Load, tracks};
 use crate::jellyfin::{Client, Result};
-use crate::settings::{Credits, QUALITIES, RememberTracks, Settings};
+use crate::settings::{Credits, QUALITIES, RememberTracks, Renderer, Settings};
 use crate::{App, AppState, Page, SettingsState, mpv, storage, units};
 
 /// In the order of the lists in `ui/pages/settings.slint`.
@@ -14,6 +14,7 @@ const REMEMBER: [RememberTracks; 3] = [
     RememberTracks::Season,
     RememberTracks::Off,
 ];
+const RENDERERS: [Renderer; 2] = [Renderer::Gpu, Renderer::GpuNext];
 const BUFFERS: [i32; 6] = [32, 64, 128, 256, 512, 1024];
 
 pub fn bind(app: &App, ctx: &Ctx) {
@@ -29,6 +30,8 @@ pub fn bind(app: &App, ctx: &Ctx) {
 
     let settings = ctx.0.settings.lock().unwrap().clone();
     mpv::set_buffer(ctx.0.mpv, settings.buffer);
+    mpv::set_renderer(settings.renderer);
+    state.set_can_choose_renderer(mpv::can_choose_renderer());
     show(app, &settings);
 
     state.on_changed({
@@ -62,6 +65,7 @@ pub fn change(ctx: &Ctx, change: impl FnOnce(&mut Settings)) {
     if settings.buffer != before.buffer {
         mpv::set_buffer(ctx.0.mpv, settings.buffer);
     }
+    mpv::set_renderer(settings.renderer);
     if let Some(app) = ctx.app() {
         show(&app, &settings);
     }
@@ -79,6 +83,7 @@ fn show(app: &App, settings: &Settings) {
     state.set_remember_index(index(&REMEMBER, &settings.remember_tracks));
     state.set_quality_index(quality);
     state.set_buffer_index(index(&BUFFERS, &settings.buffer));
+    state.set_renderer_index(index(&RENDERERS, &settings.renderer));
 }
 
 /// The lists always have a selection, so the indexes are valid.
@@ -88,6 +93,7 @@ fn read(state: &SettingsState, settings: &mut Settings) {
     settings.remember_tracks = REMEMBER[state.get_remember_index() as usize];
     let quality = state.get_quality_index() as usize;
     settings.max_bitrate = quality.checked_sub(1).map(|quality| QUALITIES[quality]);
+    settings.renderer = RENDERERS[state.get_renderer_index() as usize];
     // A size that isn't in the list, from editing the file, shows as -1.
     if let Some(buffer) = BUFFERS.get(state.get_buffer_index() as usize) {
         settings.buffer = *buffer;

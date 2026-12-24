@@ -90,10 +90,12 @@ export global SettingsState {
     in-out property <int> remember-index;
     in-out property <int> quality-index;
     in-out property <int> buffer-index;
+    in-out property <int> renderer-index;
     callback changed();
 
     in property <[string]> qualities;
     in property <[string]> buffers;
+    in property <bool> can-choose-renderer;   // or else mpv is too old
     in property <bool> can-transcode;   // or else there is only one quality
     in property <int> remembered;       // number of shows with remembered tracks
     callback forget-tracks();

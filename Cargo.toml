@@ -1,6 +1,6 @@
 [package]
 name = "slint-jellyfin"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 
 [workspace]
@@ -19,6 +19,8 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 uuid = { version = "1.8", features = ["serde", "v4"] }
 glow = "0.18.0"
 libmpv2 = "7.0.1"
+# For src/mpv/context.rs. The same version that libmpv2 uses.
+libmpv2-sys = "4.0.1"
 # The unstable feature is for the back button of the mouse, see src/pages/mod.rs.
 slint = { version = "1.19.0", features = ["unstable-winit-030"] }
 

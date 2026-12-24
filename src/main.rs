@@ -46,6 +46,12 @@ fn main() {
     let mpv = mpv::create();
     let rt = tokio::runtime::Runtime::new().expect("failed to start tokio");
 
+    // By default, Slint asks for OpenGL ES. mpv can do more with the desktop version,
+    // and `Renderer::GpuNext` only draws pink with the ES driver of AMD.
+    let backend = slint::BackendSelector::new().require_opengl();
+    if let Err(e) = backend.select() {
+        log!("could not ask for desktop OpenGL: {e}");
+    }
     let app = App::new().unwrap();
 
     mpv::spawn_event_thread(mpv, app.as_weak());

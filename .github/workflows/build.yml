@@ -33,8 +33,6 @@ jobs:
         run: |
           .\packaging\get-libmpv.ps1
           "$pwd\libs" >> $env:GITHUB_PATH
-        env:
-          GH_TOKEN: ${{ github.token }}
       - name: Install libraries (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libmpv-dev libfontconfig-dev libssl-dev
@@ -48,8 +46,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: .\packaging\get-libmpv.ps1
-        env:
-          GH_TOKEN: ${{ github.token }}
       - run: cargo build --release --locked
         env:
           # The first is from .cargo/config.toml. The second makes it run without
