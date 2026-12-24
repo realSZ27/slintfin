@@ -1,0 +1,92 @@
+import { AppState, Card } from "../globals/app-state.slint";
+import { CardSize, CardView } from "card-view.slint";
+
+export component Heading inherits Text {
+    color: white;
+    font-size: 18px;
+    font-weight: 600;
+}
+
+// One line of cards that scrolls sideways.
+export component CardStrip inherits Rectangle {
+    in property <string> title;
+    in property <[Card]> cards;
+    in property <bool> wide;
+    in property <bool> clickable: true;
+
+    property <length> step: CardSize.width(root.wide) + CardSize.gap;
+
+    height: 34px + CardSize.height(root.wide);
+
+    Heading {
+        x: 0px;
+        y: 0px;
+        text: root.title;
+    }
+
+    Flickable {
+        y: 34px;
+        height: CardSize.height(root.wide);
+        content-width: root.cards.length * root.step;
+
+        for card[i] in root.cards: CardView {
+            x: i * root.step;
+            y: 0px;
+            card: card;
+            wide: root.wide;
+            clickable: root.clickable;
+            clicked => { AppState.open(card.id); }
+        }
+    }
+}
+
+// Cards in as many columns as fit.
+export component CardGrid inherits Rectangle {
+    in property <[Card]> cards;
+    in property <bool> wide;
+
+    property <length> step-x: CardSize.width(root.wide) + CardSize.gap;
+    property <length> step-y: CardSize.height(root.wide) + CardSize.gap;
+    property <int> columns: max(1, floor((root.width + CardSize.gap) / root.step-x));
+
+    height: ceil(root.cards.length / root.columns) * root.step-y;
+
+    for card[i] in root.cards: CardView {
+        x: mod(i, root.columns) * root.step-x;
+        y: floor(i / root.columns) * root.step-y;
+        card: card;
+        wide: root.wide;
+        clicked => { AppState.open(card.id); }
+    }
+}
+
+// Like CardGrid, for lists too long to have all cards in memory. `cards` holds
+// only those in the range last asked for with `show-range`.
+export component WindowedCardGrid inherits Rectangle {
+    in property <[Card]> cards;
+    in property <int> count;
+    in property <length> scroll;
+    in property <length> visible-height;
+    callback show-range(int, int);
+
+    property <length> step-x: CardSize.width(false) + CardSize.gap;
+    property <length> step-y: CardSize.height(false) + CardSize.gap;
+    property <int> columns: max(1, floor((root.width + CardSize.gap) / root.step-x));
+
+    // Two extra rows on both sides, so posters are there before they scroll in.
+    property <int> start: max(0, floor(root.scroll / root.step-y) - 2) * root.columns;
+    property <int> end: (ceil((root.scroll + root.visible-height) / root.step-y) + 2) * root.columns;
+
+    init => { root.show-range(root.start, root.end); }
+    changed start => { root.show-range(root.start, root.end); }
+    changed end => { root.show-range(root.start, root.end); }
+
+    height: ceil(root.count / root.columns) * root.step-y;
+
+    for card in root.cards: CardView {
+        x: mod(card.position, root.columns) * root.step-x;
+        y: floor(card.position / root.columns) * root.step-y;
+        card: card;
+        clicked => { AppState.open(card.id); }
+    }
+}

@@ -1,0 +1,135 @@
+/*
+Copyright (c) 2024 maurges <contact@morj.men>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+
+//! Everything that touches libmpv2: instance creation, the OpenGL render
+//! context, the event thread, and the UI callbacks that control playback.
+//!
+//! Ownership / threading model
+//! ---------------------------
+//! * `Mpv` is `Send + Sync` and `Mpv::with_initializer()` already calls
+//!   `mpv_initialize()`. There is no separate `initialize()` any more.
+//! * `RenderContext<'a>` borrows `&'a Mpv`, and Slint's rendering notifier must
+//!   be `'static`. Instead of transmuting the lifetime, the `Mpv` is leaked with
+//!   `Box::leak`, which gives a genuine `&'static Mpv`. The render context is
+//!   still dropped explicitly in `RenderingTeardown`, on the GL thread, with the
+//!   GL context current. The leaked core is shut down with the `quit` command
+//!   when the window closes and the OS reclaims the memory at process exit.
+//! * `RenderContext` is `!Send`. It is created, used and dropped only inside
+//!   the Slint rendering notifier (the render thread).
+//! * The mpv event queue is polled from a worker thread that owns its *own*
+//!   client handle (`Mpv::create_client`), so `wait_event` is never called from
+//!   two threads on the same handle.
+//! * The update callback only captures a `slint::Weak<App>` (which is `Send`)
+//!   and hops to the Slint event loop to call `request_redraw()`.
+//!
+//! * [`controls`]: UI callbacks -> mpv
+//! * [`events`]: mpv property changes -> UI
+//! * [`render`]: mpv video -> Slint image
+
+mod controls;
+mod events;
+mod gl;
+mod render;
+
+pub use controls::bind_controls;
+pub use events::spawn_event_thread;
+pub use render::install_renderer;
+
+use std::sync::Mutex;
+
+use libmpv2::Mpv;
+
+/// Creates the mpv instance. It is leaked on purpose, see the module docs.
+pub fn create() -> &'static Mpv {
+    // `Mpv::with_initializer` creates the handle, runs the closure (options
+    // can only be set here, before init) and then calls `mpv_initialize`.
+    let mpv = Mpv::with_initializer(|init| {
+        init.set_option("terminal", "no")?;
+        // Render through the render API (no mpv-owned window).
+        init.set_option("vo", "libmpv")?;
+        // Read-ahead for network streams. The defaults (150 and 50 MiB) are all
+        // RAM; this still holds 20 seconds of a 25 Mbit/s video.
+        init.set_option("demuxer-max-bytes", "64MiB")?;
+        init.set_option("demuxer-max-back-bytes", "16MiB")?;
+        Ok(())
+    })
+    .expect("failed to create mpv instance");
+
+    Box::leak(Box::new(mpv))
+}
+
+/// What the Jellyfin layer hands to mpv to start playback.
+pub struct PlayRequest {
+    /// Direct-play stream URL (already includes whatever auth the server needs).
+    pub url: String,
+    /// Shown in the UI instead of the raw URL.
+    pub title: String,
+    /// Resume position in seconds.
+    pub start_seconds: Option<f64>,
+    /// mpv's track numbers. Without an audio track, mpv picks one; without a
+    /// subtitle track, there are none until one of `subtitles` is selected.
+    pub audio_track: Option<usize>,
+    pub subtitle_track: Option<usize>,
+    pub subtitles: Vec<ExternalSubtitle>,
+}
+
+/// A subtitle file next to the video.
+#[derive(Clone)]
+pub struct ExternalSubtitle {
+    pub url: String,
+    pub title: String,
+    pub language: String,
+    /// Show it right away, instead of only offering it.
+    pub select: bool,
+}
+
+/// The subtitles of the file being loaded. mpv takes them once it has opened
+/// the file, see `events::add_subtitles`.
+static SUBTITLES: Mutex<Vec<ExternalSubtitle>> = Mutex::new(Vec::new());
+
+/// Starts playing `req`, replacing whatever is playing.
+pub fn play(mpv: &Mpv, req: &PlayRequest) -> libmpv2::Result<()> {
+    *SUBTITLES.lock().unwrap() = req.subtitles.clone();
+    // Global option, so set it every time.
+    mpv.set_property("force-media-title", req.title.as_str())?;
+    // `pause` outlives the file it was set on.
+    mpv.set_property("pause", "no")?;
+    let track = |track: Option<usize>, default: &str| match track {
+        Some(id) => id.to_string(),
+        None => default.to_string(),
+    };
+    let options = format!(
+        "start={:.3},aid={},sid={}",
+        req.start_seconds.unwrap_or(0.0),
+        track(req.audio_track, "auto"),
+        track(req.subtitle_track, "no"),
+    );
+    // loadfile <url> <flags> <index> <per-file options>  (index -1 = default)
+    mpv.command("loadfile", &[&req.url, "replace", "-1", &options])
+}
+
+/// Call after the window closed. The render context was already dropped in
+/// `RenderingTeardown`; this asks the (leaked) core to shut down so the event
+/// thread sees `Shutdown`.
+pub fn shutdown(mpv: &'static Mpv) {
+    let _ = mpv.command("quit", &[]);
+}

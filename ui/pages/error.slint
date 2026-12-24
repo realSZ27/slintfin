@@ -1,0 +1,49 @@
+import { AppState } from "../globals/app-state.slint";
+import { ActionButton, Icons } from "../components/icon-button.slint";
+
+export component ErrorPage inherits Rectangle {
+    VerticalLayout {
+        alignment: center;
+        spacing: 16px;
+        padding: 32px;
+
+        Text {
+            text: "Something went wrong";
+            color: white;
+            font-size: 24px;
+            font-weight: 700;
+            horizontal-alignment: center;
+        }
+
+        Text {
+            text: AppState.error;
+            color: #a0a0b0;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+        }
+
+        HorizontalLayout {
+            alignment: center;
+            spacing: 8px;
+
+            ActionButton {
+                icon: Icons.restart;
+                text: "Try again";
+                primary: true;
+                clicked => { AppState.retry(); }
+            }
+
+            ActionButton {
+                icon: Icons.back;
+                text: "Back";
+                clicked => { AppState.back(); }
+            }
+
+            ActionButton {
+                icon: Icons.log-out;
+                text: "Log out";
+                clicked => { AppState.log-out(); }
+            }
+        }
+    }
+}

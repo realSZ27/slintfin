@@ -1,0 +1,84 @@
+import { Palette, ScrollView } from "std-widgets.slint";
+import { TrackInfo } from "../globals/player-state.slint";
+import { IconButton } from "icon-button.slint";
+
+// A button that opens a list above it, styled like the list of a ComboBox.
+export component TrackMenu inherits Rectangle {
+    in property <string> icon;
+    in property <string> text;
+    in property <string> label;
+    in property <[TrackInfo]> tracks;
+    in property <int> current-id;
+    in property <length> menu-width: 280px;
+    out property <bool> is-open: popup.is-open;
+    callback selected(int);
+
+    width: 40px;
+    height: 40px;
+
+    IconButton {
+        icon: root.icon;
+        text: root.text;
+        label: root.label;
+        active: popup.is-open;
+        clicked => { popup.show(); }
+    }
+
+    popup := PopupWindow {
+        x: root.width - self.width;
+        y: -self.height - 8px;
+        width: root.menu-width;
+        height: min(root.tracks.length, 8) * 32px + 8px;
+        close-policy: close-on-click;
+
+        Rectangle {
+            background: Palette.alternate-background;
+            border-color: Palette.border;
+            border-width: 1px;
+            border-radius: 7px;
+
+            ScrollView {
+                x: 4px;
+                y: 4px;
+                width: parent.width - 8px;
+                height: parent.height - 8px;
+
+                VerticalLayout {
+                    alignment: start;
+
+                    for track in root.tracks: Rectangle {
+                        height: 32px;
+
+                        Rectangle {
+                            height: parent.height - 4px;
+                            border-radius: 4px;
+                            background: touch.has-hover || track.id == root.current-id ? #ffffff14 : transparent;
+                        }
+
+                        if track.id == root.current-id: Rectangle {
+                            x: 0px;
+                            width: 3px;
+                            height: 16px;
+                            border-radius: 1.5px;
+                            background: #7c5cff;
+                        }
+
+                        Text {
+                            x: 12px;
+                            width: parent.width - 24px;
+                            text: track.label;
+                            color: Palette.foreground;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        // The popup closes itself after the click.
+                        touch := TouchArea {
+                            clicked => { root.selected(track.id); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,18 +1,52 @@
-import { Button, VerticalBox } from "std-widgets.slint";
+import { Palette } from "std-widgets.slint";
+import { AppState, LoginState, Page } from "globals/app-state.slint";
+import { IconButton, Icons } from "components/icon-button.slint";
+import { Spinner } from "components/loading.slint";
+import { LoginPage } from "pages/login.slint";
+import { HomePage } from "pages/home.slint";
+import { LibraryPage } from "pages/library.slint";
+import { DetailsPage } from "pages/details.slint";
+import { Player } from "pages/player.slint";
+import { ErrorPage } from "pages/error.slint";
 
-export component AppWindow inherits Window {
-    in-out property <int> counter: 42;
-    callback request-increase-value();
-    VerticalBox {
-        Text {
-            text: "Counter: \{root.counter}";
-        }
+// Only what this file exports is visible to Rust.
+export { PlayerState, TrackInfo } from "globals/player-state.slint";
+export {
+    AppState, Card, CardPlay, CardRow, DetailsState, Fact, HomeState, LibraryState, Link, LoginState,
+    MediaInfo, Page
+} from "globals/app-state.slint";
 
-        Button {
-            text: "Increase value";
-            clicked => {
-                root.request-increase-value();
-            }
+export component App inherits Window {
+    title: "Slintfin";
+    preferred-width: 900px;
+    preferred-height: 500px;
+    background: AppState.page == Page.player ? black : #121216;
+
+    // The pages are designed for a dark background.
+    init => { Palette.color-scheme = ColorScheme.dark; }
+
+    if AppState.page == Page.loading: Rectangle {
+        Spinner { }
+
+        // A way out when the server is slow.
+        IconButton {
+            x: 16px;
+            y: 16px;
+            icon: Icons.back;
+            label: "Back";
+            clicked => { AppState.back(); }
         }
     }
+    if AppState.page == Page.login: LoginPage {
+        loading: LoginState.loading;
+        error: LoginState.error;
+        login(server, username, password) => {
+            LoginState.login(server, username, password);
+        }
+    }
+    if AppState.page == Page.home: HomePage { }
+    if AppState.page == Page.library: LibraryPage { }
+    if AppState.page == Page.details: DetailsPage { }
+    if AppState.page == Page.player: Player { }
+    if AppState.page == Page.error: ErrorPage { }
 }

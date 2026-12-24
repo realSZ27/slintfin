@@ -1,0 +1,168 @@
+import { AppState, Card, CardPlay } from "../globals/app-state.slint";
+import { Icon, Icons } from "icon-button.slint";
+import { LinkText } from "link-text.slint";
+
+export global CardSize {
+    // 2:3 posters, or 16:9 thumbnails when `wide`.
+    public pure function width(wide: bool) -> length { wide ? 240px : 150px }
+    public pure function image-height(wide: bool) -> length { wide ? 135px : 225px }
+    public pure function height(wide: bool) -> length { image-height(wide) + 46px }
+    out property <length> gap: 16px;
+}
+
+export component CardView inherits Rectangle {
+    in property <Card> card;
+    in property <bool> wide;
+    in property <bool> clickable: true;
+    callback clicked();
+
+    width: CardSize.width(root.wide);
+    height: CardSize.height(root.wide);
+
+    frame := Rectangle {
+        y: 0px;
+        height: CardSize.image-height(root.wide);
+        border-radius: 6px;
+        clip: true;
+        background: #24242c;
+
+        // Shown until the image arrives, or if there is none.
+        Text {
+            width: parent.width - 16px;
+            height: parent.height;
+            text: root.card.title;
+            color: #808090;
+            wrap: word-wrap;
+            overflow: elide;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+
+        Image {
+            width: 100%;
+            height: 100%;
+            source: root.card.poster;
+            image-fit: cover;
+        }
+
+        if root.card.played: Rectangle {
+            x: parent.width - self.width - 6px;
+            y: 6px;
+            width: 22px;
+            height: 22px;
+            border-radius: 11px;
+            background: #7c5cff;
+
+            Icon {
+                size: 16px;
+                commands: Icons.check;
+            }
+        }
+
+        if !root.card.played && root.card.unplayed > 0: Rectangle {
+            x: parent.width - self.width - 6px;
+            y: 6px;
+            width: max(self.height, count.preferred-width + 12px);
+            height: 22px;
+            border-radius: 11px;
+            background: #7c5cff;
+
+            count := Text {
+                text: root.card.unplayed;
+                color: white;
+                font-size: 12px;
+                font-weight: 600;
+            }
+        }
+
+        if root.card.progress > 0: Rectangle {
+            y: parent.height - self.height;
+            height: 4px;
+            background: #000000a0;
+
+            Rectangle {
+                x: 0px;
+                width: parent.width * root.card.progress;
+                background: #7c5cff;
+            }
+        }
+    }
+
+    // On top of the frame, because the image would cover its border.
+    if touch.has-hover: Rectangle {
+        y: 0px;
+        height: frame.height;
+        border-radius: frame.border-radius;
+        border-width: 2px;
+        border-color: #7c5cff;
+    }
+
+    touch := TouchArea {
+        enabled: root.clickable;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+
+        // Starts or resumes without opening the page first.
+        if touch.has-hover && root.card.play != CardPlay.none: Rectangle {
+            y: (frame.height - self.height) / 2;
+            width: 52px;
+            height: 52px;
+            border-radius: 26px;
+            background: play-touch.has-hover ? #7c5cff : #000000b0;
+
+            Icon {
+                size: 32px;
+                commands: Icons.play;
+            }
+
+            play-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    if (root.card.play == CardPlay.next) {
+                        AppState.play-next(root.card.id);
+                    } else {
+                        AppState.play(root.card.id, false);
+                    }
+                }
+            }
+        }
+    }
+
+    // Without a link of their own, these leave the click to the card.
+    if root.card.title-link == "": Text {
+        y: frame.height + 6px;
+        x: 0px;
+        width: root.width;
+        text: root.card.title;
+        color: white;
+        overflow: elide;
+    }
+
+    if root.card.title-link != "": LinkText {
+        y: frame.height + 6px;
+        x: 0px;
+        width: root.width;
+        text: root.card.title;
+        clicked => { AppState.open(root.card.title-link); }
+    }
+
+    if root.card.subtitle-link == "": Text {
+        y: frame.height + 25px;
+        x: 0px;
+        width: root.width;
+        text: root.card.subtitle;
+        color: #a0a0b0;
+        font-size: 12px;
+        overflow: elide;
+    }
+
+    if root.card.subtitle-link != "": LinkText {
+        y: frame.height + 25px;
+        x: 0px;
+        width: root.width;
+        text: root.card.subtitle;
+        normal-color: #a0a0b0;
+        font-size: 12px;
+        clicked => { AppState.open(root.card.subtitle-link); }
+    }
+}

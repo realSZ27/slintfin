@@ -1,0 +1,140 @@
+export enum Page {
+    loading,
+    login,
+    home,
+    library,
+    details,
+    player,
+    error,
+}
+
+// What the play button on a card starts.
+export enum CardPlay {
+    none,
+    item,   // the item itself
+    next,   // the episode to continue with, for a series or season
+}
+
+// One poster or thumbnail with text below it.
+export struct Card {
+    id: string,
+    title: string,
+    subtitle: string,
+    title-link: string,      // item to open instead when clicking the title
+    subtitle-link: string,
+    poster: image,
+    progress: float,   // 0 to 1, how much has been watched
+    played: bool,
+    unplayed: int,     // number of episodes left, for a series or season
+    play: CardPlay,
+    position: int,     // place in the grid; only used by LibraryState.cards
+}
+
+export struct CardRow {
+    title: string,
+    wide: bool,
+    cards: [Card],
+}
+
+export struct Link {
+    label: string,
+    target: string,   // item id or URL
+}
+
+export struct Fact {
+    label: string,
+    value: string,
+}
+
+// The properties of a file, or of one stream in it.
+export struct MediaInfo {
+    title: string,
+    facts: [Fact],
+}
+
+export global AppState {
+    in property <Page> page: Page.loading;
+    in property <string> error;
+
+    callback open(string);         // item id
+    callback play(string, bool);   // item id, start from the beginning
+    callback play-next(string);    // series or season id
+    callback back();
+    callback home();
+    callback retry();
+    callback log-out();
+}
+
+export global LoginState {
+    in property <bool> loading;
+    in property <string> error;
+    callback login(string, string, string); // server, username, password
+}
+
+export global HomeState {
+    in property <string> user-name;
+    in property <[CardRow]> rows;
+}
+
+export global LibraryState {
+    in property <string> title;
+    // Only the cards near the visible part of the grid, in no particular order.
+    in property <[Card]> cards;
+    in property <int> loaded;   // length of the whole grid
+    in property <int> total;    // including what "Load more" would add
+    in property <bool> loading-more;
+    in-out property <string> search;
+    in-out property <int> sort-index;
+    // Kept here so that going back to a library doesn't jump to the top.
+    in-out property <length> scroll;
+
+    callback reload();
+    callback load-more();
+    // The grid now shows this part, from the first position up to `end`.
+    callback show-range(int, int);
+}
+
+export global DetailsState {
+    in property <[Link]> parents;       // series and season
+    in property <string> title;
+    in property <string> original-title;
+    in property <[string]> facts;       // year, length, ...
+    in property <string> rating;
+    in property <string> critic-rating;
+    in property <string> tagline;
+    in property <string> overview;
+    in property <[Fact]> info;          // genres, directors, ...
+    in property <[Link]> links;         // to other websites
+    in property <image> poster;
+    in property <image> backdrop;
+
+    in property <string> play-id;       // empty when there is nothing to play
+    in property <string> play-label;
+    in property <bool> can-resume;
+
+    in property <bool> can-mark-played;
+    in property <bool> played;
+    in property <bool> favorite;
+    callback set-played(bool);
+    callback set-favorite(bool);
+
+    // What to play; only movies and episodes have these.
+    in property <[string]> versions;
+    in property <string> video;
+    in property <[string]> audio-tracks;
+    in property <[string]> subtitle-tracks;   // starts with "Off"
+    in-out property <int> version-index;
+    in-out property <int> audio-index;
+    in-out property <int> subtitle-index;
+    in property <[MediaInfo]> media-info;
+    callback version-selected();
+    callback track-selected();
+
+    in property <string> children-title;
+    in property <bool> children-wide;
+    in property <[Card]> children;
+    in property <string> more-episodes-title;
+    in property <[Card]> more-episodes;
+    in property <[Card]> similar;
+    in property <[Card]> cast;
+}

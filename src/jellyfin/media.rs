@@ -1,0 +1,192 @@
+//! The page behind a clicked movie, series, season or episode.
+
+use jellyfin_api::{
+    apis::{library_api, show_api, user_data_api},
+    models as dto,
+};
+use uuid::Uuid;
+
+use super::{
+    Client, Details, ImageRef, ImageType, Item, ItemKind, Result, UserData, models::items_from_dto,
+};
+
+#[derive(Clone, Debug)]
+pub struct MediaPage {
+    pub item: Item,
+    pub details: Details,
+    pub cast: Vec<Person>,
+    pub children: Children,
+}
+
+/// What the page lists below the item itself.
+#[derive(Clone, Debug)]
+pub enum Children {
+    /// Series: its seasons, and the episode a "Play" button should start. The
+    /// server may have no suggestion; fall back to the first episode then.
+    Seasons {
+        seasons: Vec<Item>,
+        next_up: Option<Item>,
+    },
+    /// Season: its episodes.
+    Episodes(Vec<Item>),
+    /// Movie, episode, or any other kind of item.
+    None,
+}
+
+/// Someone from the cast or crew.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Person {
+    pub name: String,
+    /// Character name for actors, or the job for crew.
+    pub role: Option<String>,
+    pub photo: Option<ImageRef>,
+}
+
+impl Client {
+    pub async fn media_page(&self, id: Uuid) -> Result<MediaPage> {
+        let mut dto = self.item_dto(id).await?;
+        let details = Details::take_from(&mut dto);
+        let people = dto.people.take().flatten().unwrap_or_default();
+        let item = Item::from_dto(dto)?;
+
+        let children = match (item.kind, item.series_id) {
+            (ItemKind::Series, _) => {
+                let (seasons, next_up) =
+                    tokio::try_join!(self.seasons(id), self.next_up(Some(id), 1))?;
+                Children::Seasons {
+                    seasons,
+                    next_up: next_up.into_iter().next(),
+                }
+            }
+            (ItemKind::Season, Some(series_id)) => {
+                Children::Episodes(self.episodes(series_id, id).await?)
+            }
+            _ => Children::None,
+        };
+
+        Ok(MediaPage {
+            item,
+            details,
+            cast: people.into_iter().map(Person::from_dto).collect(),
+            children,
+        })
+    }
+
+    pub async fn item(&self, id: Uuid) -> Result<Item> {
+        Item::from_dto(self.item_dto(id).await?)
+    }
+
+    pub async fn seasons(&self, series_id: Uuid) -> Result<Vec<Item>> {
+        let params = show_api::GetSeasonsParams {
+            series_id: series_id.to_string(),
+            user_id: self.user_id(),
+            is_missing: Some(false),
+            fields: None,
+            is_special_season: None,
+            adjacent_to: None,
+            enable_images: None,
+            image_type_limit: None,
+            enable_image_types: None,
+            enable_user_data: None,
+        };
+        let result = show_api::get_seasons(&self.config, params).await?;
+        items_from_dto(result.items.unwrap_or_default())
+    }
+
+    pub async fn episodes(&self, series_id: Uuid, season_id: Uuid) -> Result<Vec<Item>> {
+        let params = show_api::GetEpisodesParams {
+            series_id: series_id.to_string(),
+            season_id: Some(season_id.to_string()),
+            user_id: self.user_id(),
+            is_missing: Some(false),
+            fields: Some(vec![dto::ItemFields::Overview]),
+            season: None,
+            adjacent_to: None,
+            start_item_id: None,
+            start_index: None,
+            limit: None,
+            enable_images: None,
+            image_type_limit: None,
+            enable_image_types: None,
+            enable_user_data: None,
+            sort_by: None,
+        };
+        let result = show_api::get_episodes(&self.config, params).await?;
+        items_from_dto(result.items.unwrap_or_default())
+    }
+
+    /// "More like this".
+    pub async fn similar(&self, id: Uuid, limit: i32) -> Result<Vec<Item>> {
+        let params = library_api::GetSimilarItemsParams {
+            item_id: id.to_string(),
+            exclude_artist_ids: None,
+            user_id: self.user_id(),
+            limit: Some(limit),
+            fields: None,
+        };
+        let result = library_api::get_similar_items(&self.config, params).await?;
+        items_from_dto(result.items.unwrap_or_default())
+    }
+
+    /// Marks a video, or everything in a series or season, as watched or not.
+    /// Either way there is no position to resume from any more.
+    pub async fn set_played(&self, id: Uuid, played: bool) -> Result<UserData> {
+        let item_id = id.to_string();
+        let user_id = self.user_id();
+        let data = if played {
+            let params = user_data_api::MarkPlayedItemParams {
+                item_id,
+                user_id,
+                date_played: None,
+            };
+            user_data_api::mark_played_item(&self.config, params).await?
+        } else {
+            let params = user_data_api::MarkUnplayedItemParams { item_id, user_id };
+            user_data_api::mark_unplayed_item(&self.config, params).await?
+        };
+        Ok(UserData::from_dto(data))
+    }
+
+    pub async fn set_favorite(&self, id: Uuid, favorite: bool) -> Result<UserData> {
+        let item_id = id.to_string();
+        let user_id = self.user_id();
+        let data = if favorite {
+            let params = user_data_api::MarkFavoriteItemParams { item_id, user_id };
+            user_data_api::mark_favorite_item(&self.config, params).await?
+        } else {
+            let params = user_data_api::UnmarkFavoriteItemParams { item_id, user_id };
+            user_data_api::unmark_favorite_item(&self.config, params).await?
+        };
+        Ok(UserData::from_dto(data))
+    }
+
+    async fn item_dto(&self, id: Uuid) -> Result<dto::BaseItemDto> {
+        let params = library_api::GetItemParams {
+            item_id: id.to_string(),
+            user_id: self.user_id(),
+        };
+        Ok(library_api::get_item(&self.config, params).await?)
+    }
+}
+
+impl Person {
+    fn from_dto(person: dto::BaseItemPerson) -> Self {
+        let photo = match (person.id, person.primary_image_tag.flatten()) {
+            (Some(item_id), Some(tag)) => Some(ImageRef {
+                item_id,
+                kind: ImageType::Primary,
+                tag,
+            }),
+            _ => None,
+        };
+        Person {
+            name: person.name.flatten().unwrap_or_default(),
+            role: person
+                .role
+                .flatten()
+                .filter(|role| !role.is_empty())
+                .or_else(|| person.r#type.map(|kind| kind.to_string())),
+            photo,
+        }
+    }
+}

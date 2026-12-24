@@ -1,0 +1,307 @@
+use std::time::Duration;
+
+use jellyfin_api::models as dto;
+use uuid::Uuid;
+
+use super::{
+    auth::candidate_urls,
+    client::auth_header,
+    models::{from_ticks, to_ticks},
+    playback::mpv_track,
+    *,
+};
+
+fn device() -> Device {
+    Device {
+        id: "dev-1".into(),
+        name: "Jörg's \"PC\"".into(),
+    }
+}
+
+fn client() -> Client {
+    Client::from_session(Session {
+        server_url: "http://host/jf".into(),
+        user_id: Uuid::nil(),
+        user_name: "me".into(),
+        access_token: "secret".into(),
+        device: device(),
+    })
+    .unwrap()
+}
+
+#[test]
+fn server_addresses() {
+    assert_eq!(candidate_urls(" http://a:8096/ "), ["http://a:8096"]);
+    assert_eq!(candidate_urls("a/jf"), ["https://a/jf", "http://a/jf"]);
+    assert!(candidate_urls("  ").is_empty());
+}
+
+#[test]
+fn auth_header_is_escaped() {
+    let header = auth_header(&device(), Some("tok"));
+    assert!(header.starts_with("MediaBrowser Client=\"slint-jellyfin\""));
+    assert!(header.contains("Device=\"J%C3%B6rg%27s%20%22PC%22\""));
+    assert!(header.ends_with("Token=\"tok\""));
+}
+
+#[test]
+fn debug_output_hides_token() {
+    assert!(!format!("{:?}", client()).contains("secret"));
+}
+
+#[test]
+fn ticks() {
+    let time = Duration::from_millis(1500);
+    assert_eq!(to_ticks(time), 15_000_000);
+    assert_eq!(from_ticks(15_000_000), time);
+    assert_eq!(from_ticks(-1), Duration::ZERO);
+}
+
+#[test]
+fn episode_title_and_fallback_images() {
+    let (id, series) = (Uuid::new_v4(), Uuid::new_v4());
+    let item = Item::from_dto(dto::BaseItemDto {
+        id: Some(id),
+        r#type: Some(ItemKind::Episode),
+        name: Some(Some("Pilot".into())),
+        series_id: Some(Some(series)),
+        series_name: Some(Some("Show".into())),
+        series_primary_image_tag: Some(Some("t".into())),
+        index_number: Some(Some(2)),
+        parent_index_number: Some(Some(1)),
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(item.full_title(), "Show - S01E02 - Pilot");
+    assert_eq!(item.poster.unwrap().item_id, series);
+}
+
+#[test]
+fn stream_urls() {
+    let mut source = dto::MediaSourceInfo {
+        id: Some(Some("src".into())),
+        supports_direct_play: Some(true),
+        transcoding_url: Some(Some("/videos/x/master.m3u8?a=b".into())),
+        ..Default::default()
+    };
+    let nil = Uuid::nil();
+    let (method, url) = client().stream_url(nil, &source, Some("ps")).unwrap();
+    assert_eq!(method, PlayMethod::DirectPlay);
+    assert_eq!(
+        url,
+        format!(
+            "http://host/jf/Videos/{nil}/stream?static=true&ApiKey=secret&mediaSourceId=src&playSessionId=ps"
+        )
+    );
+
+    source.supports_direct_play = Some(false);
+    let (method, url) = client().stream_url(nil, &source, None).unwrap();
+    assert_eq!(method, PlayMethod::Transcode);
+    assert_eq!(url, "http://host/jf/videos/x/master.m3u8?a=b");
+
+    source.transcoding_url = None;
+    assert!(matches!(
+        client().stream_url(nil, &source, None),
+        Err(Error::NotPlayable)
+    ));
+}
+
+/// Runs the whole flow against Jellyfin's public demo server:
+/// `cargo test -- --ignored --nocapture`
+#[tokio::test]
+#[ignore = "needs network"]
+async fn demo_server() {
+    let device = Device {
+        id: Uuid::new_v4().to_string(),
+        name: "test".into(),
+    };
+    let server = Server::connect("demo.jellyfin.org/stable", device)
+        .await
+        .unwrap();
+    println!("{} {} at {}", server.name, server.version, server.url());
+    println!("users: {:?}", server.public_users().await.unwrap());
+    if server.quick_connect_enabled().await.unwrap() {
+        let pending = server.quick_connect().await.unwrap();
+        assert!(server.poll_quick_connect(&pending).await.unwrap().is_none());
+    }
+    assert!(matches!(
+        server.login("demo", "wrong").await,
+        Err(Error::Unauthorized)
+    ));
+
+    let client = server.login("demo", "").await.unwrap();
+    let client = Client::from_session(client.session().clone()).unwrap();
+    assert_eq!(client.current_user().await.unwrap().name, "demo");
+
+    client.continue_watching(5).await.unwrap();
+    client.next_up(None, 5).await.unwrap();
+    let libraries = client.libraries().await.unwrap();
+    let find = |kind| {
+        libraries
+            .iter()
+            .find(|library| library.collection_type == Some(kind))
+            .unwrap()
+    };
+
+    let movies = find(CollectionType::Movies);
+    client.latest(movies.id, 5).await.unwrap();
+    let query = ItemQuery {
+        limit: 2,
+        ..Default::default()
+    };
+    let page = client.items(movies, &query).await.unwrap();
+    println!("{} movies", page.total);
+    assert!(page.items.len() <= 2);
+    assert!(page.items.iter().all(|item| item.kind == ItemKind::Movie));
+    let movie = client.media_page(page.items[0].id).await.unwrap();
+    println!("{} with {} cast", movie.item.name, movie.cast.len());
+    let poster = movie.item.poster.as_ref().unwrap();
+    assert!(!client.image(poster, 200).await.unwrap().is_empty());
+
+    let source = &movie.details.sources[0];
+    println!("{}, {:?}", source.streams[0].title, movie.details.directors);
+    assert!(source.streams.iter().any(|s| s.kind == StreamKind::Video));
+    client.similar(movie.item.id, 3).await.unwrap();
+    let id = movie.item.id;
+    assert!(client.set_favorite(id, true).await.unwrap().favorite);
+    assert!(!client.set_favorite(id, false).await.unwrap().favorite);
+    assert!(client.set_played(id, true).await.unwrap().played);
+    assert!(!client.set_played(id, false).await.unwrap().played);
+
+    let shows = find(CollectionType::Tvshows);
+    let page = client.items(shows, &query).await.unwrap();
+    let series = client.media_page(page.items[0].id).await.unwrap();
+    let Children::Seasons { seasons, next_up } = series.children else {
+        panic!("no seasons");
+    };
+    println!(
+        "{}: {} seasons, next {:?}",
+        series.item.name,
+        seasons.len(),
+        next_up.map(|e| e.full_title())
+    );
+    let season = client.media_page(seasons[0].id).await.unwrap();
+    let Children::Episodes(episodes) = season.children else {
+        panic!("no episodes");
+    };
+    let episode = client.media_page(episodes[0].id).await.unwrap().item;
+    println!("{}", episode.full_title());
+
+    for id in [movie.item.id, episode.id] {
+        let playback = client.playback(id, None).await.unwrap();
+        println!("{:?}", playback.method);
+        let response = reqwest::Client::new()
+            .get(&playback.url)
+            .header("Range", "bytes=0-99")
+            .send()
+            .await
+            .unwrap();
+        println!(
+            "{} {:?}",
+            response.status(),
+            response.headers().get("content-type")
+        );
+        assert!(response.status().is_success());
+
+        let position = Duration::from_secs(60);
+        playback.report_started(Duration::ZERO).await.unwrap();
+        playback.report_progress(position, true).await.unwrap();
+        playback.report_stopped(position).await.unwrap();
+    }
+
+    let after = client.clone();
+    client.logout().await.unwrap();
+    assert!(matches!(
+        after.current_user().await,
+        Err(Error::Unauthorized)
+    ));
+}
+
+#[test]
+fn html_errors_are_not_shown() {
+    let error = |body: &str| {
+        let body = body.to_string();
+        Error::Http { status: 404, body }.to_string()
+    };
+    assert_eq!(error("<html>"), "server returned status 404");
+    assert_eq!(error("{\"a\":1}"), "server returned status 404");
+    assert_eq!(error("No item"), "server returned status 404: No item");
+}
+
+#[test]
+fn external_subtitles() {
+    let stream = |index, external| dto::MediaStream {
+        r#type: Some(dto::MediaStreamType::Subtitle),
+        index: Some(index),
+        is_external: Some(external),
+        delivery_url: Some(Some(format!("/sub/{index}?ApiKey=x"))),
+        ..Default::default()
+    };
+    let source = dto::MediaSourceInfo {
+        media_streams: Some(Some(vec![stream(0, true), stream(3, false)])),
+        ..Default::default()
+    };
+    let direct = client().external_subtitles(&source, PlayMethod::DirectPlay, Some(0));
+    assert_eq!(direct.len(), 1);
+    assert_eq!(direct[0].url, "http://host/jf/sub/0?ApiKey=x");
+    assert!(direct[0].select);
+    let transcode = client().external_subtitles(&source, PlayMethod::Transcode, Some(0));
+    assert_eq!(transcode.len(), 2);
+    assert!(!transcode[1].select);
+}
+
+#[test]
+fn mpv_track_numbers() {
+    use dto::MediaStreamType::{Audio, Subtitle, Video};
+    let stream = |index, kind, external| dto::MediaStream {
+        r#type: Some(kind),
+        index: Some(index),
+        is_external: Some(external),
+        ..Default::default()
+    };
+    // The server puts external streams first.
+    let source = dto::MediaSourceInfo {
+        media_streams: Some(Some(vec![
+            stream(0, Subtitle, true),
+            stream(1, Video, false),
+            stream(2, Audio, false),
+            stream(3, Audio, false),
+            stream(4, Subtitle, false),
+        ])),
+        ..Default::default()
+    };
+    assert_eq!(mpv_track(&source, 3, Audio), Some(2));
+    assert_eq!(mpv_track(&source, 4, Subtitle), Some(1));
+    assert_eq!(mpv_track(&source, 0, Subtitle), None);
+    assert_eq!(mpv_track(&source, 9, Audio), None);
+}
+
+#[test]
+fn details() {
+    let person = |name: &str, kind| dto::BaseItemPerson {
+        name: Some(Some(name.into())),
+        r#type: Some(kind),
+        ..Default::default()
+    };
+    let link = |url: &str| dto::ExternalUrl {
+        name: Some(Some("X".into())),
+        url: Some(Some(url.into())),
+    };
+    let mut item = dto::BaseItemDto {
+        people: Some(Some(vec![
+            person("A", dto::PersonKind::Director),
+            person("B", dto::PersonKind::Actor),
+            person("C", dto::PersonKind::Writer),
+        ])),
+        external_urls: Some(Some(vec![link("https://x"), link("file:///x")])),
+        original_title: Some(Some("".into())),
+        ..Default::default()
+    };
+    let details = Details::take_from(&mut item);
+    assert_eq!(details.directors, ["A"]);
+    assert_eq!(details.writers, ["C"]);
+    assert_eq!(details.links.len(), 1);
+    assert_eq!(details.original_title, None);
+    // The cast list still needs them.
+    assert_eq!(item.people.unwrap().unwrap().len(), 3);
+}

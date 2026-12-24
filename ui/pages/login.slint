@@ -1,0 +1,72 @@
+import { LineEdit, Button, VerticalBox } from "std-widgets.slint";
+import { Spinner } from "../components/loading.slint";
+
+export component LoginPage inherits Rectangle {
+    in property <bool> loading;
+    in property <string> error;
+    callback login(string, string, string); // server, username, password
+
+    property <bool> can-submit:
+        !loading && server.text != "" && username.text != "";
+
+    function submit() {
+        if (can-submit) {
+            root.login(server.text, username.text, password.text);
+        }
+    }
+
+    VerticalLayout {
+        alignment: center;
+        HorizontalLayout {
+            alignment: center;
+
+            VerticalBox {
+                width: 320px;
+                spacing: 10px;
+
+                Text {
+                    text: "Sign in";
+                    font-size: 24px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                }
+
+                server := LineEdit {
+                    placeholder-text: "Server URL";
+                    enabled: !root.loading;
+                    accepted => { root.submit(); }
+                }
+                username := LineEdit {
+                    placeholder-text: "Username";
+                    enabled: !root.loading;
+                    accepted => { root.submit(); }
+                }
+                password := LineEdit {
+                    placeholder-text: "Password";
+                    input-type: InputType.password;
+                    enabled: !root.loading;
+                    accepted => { root.submit(); }
+                }
+
+                if root.error != "": Text {
+                    text: root.error;
+                    color: #e5484d;
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                }
+
+                Button {
+                    text: root.loading ? "Signing in…" : "Sign in";
+                    primary: true;
+                    enabled: root.can-submit;
+                    clicked => { root.submit(); }
+                }
+
+                if root.loading: HorizontalLayout {
+                    alignment: center;
+                    Spinner { width: 28px; height: 28px; thickness: 3px; }
+                }
+            }
+        }
+    }
+}

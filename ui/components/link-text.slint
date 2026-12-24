@@ -1,0 +1,19 @@
+// Text that can be clicked.
+export component LinkText inherits Text {
+    in property <color> normal-color: white;
+    callback clicked();
+
+    color: touch.has-hover ? #a08aff : root.normal-color;
+    overflow: elide;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+
+    touch := TouchArea {
+        // Only the text itself, not the space after it.
+        x: 0px;
+        width: min(root.width, root.preferred-width);
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}

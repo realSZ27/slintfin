@@ -1,0 +1,37 @@
+export struct TrackInfo { id: int, label: string }
+
+// Everything src/mpv/ and the player page share. Rust reaches it with
+// `app.global::<PlayerState>()`, no matter where the page sits in the UI.
+export global PlayerState {
+    // Set by Rust
+    in property <image> texture;
+    in property <string> video-title;
+    in property <float> video-duration;
+    in-out property <float> video-position;
+    in-out property <float> video-volume;
+    in property <float> playback-speed;
+    in property <bool> paused;
+    in property <bool> muted;
+    in property <bool> fullscreen;
+    in property <bool> loading;   // until the first frame
+    in property <[TrackInfo]> audio-tracks;
+    in property <[TrackInfo]> subtitle-tracks;   // includes "Off" with id 0
+    in property <int> current-audio-id;
+    in property <int> current-subtitle-id;
+
+    // Handled by Rust
+    callback toggle-pause();
+    callback toggle-mute();
+    callback toggle-fullscreen();
+    callback skip(float);     // seconds, relative
+    // Shows or hides the pointer without waiting for the mouse to move. Needs the
+    // position of the mouse.
+    callback refresh-cursor(length, length);
+    callback ended(string);   // called by src/mpv/, with an error or ""
+    callback seek(float);
+    callback set-volume(float);
+    callback select-audio(int);
+    callback select-subtitle(int);
+    callback set-speed(float);
+}
+

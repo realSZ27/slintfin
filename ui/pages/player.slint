@@ -1,0 +1,251 @@
+import { Slider } from "std-widgets.slint";
+import { AppState } from "../globals/app-state.slint";
+import { PlayerState } from "../globals/player-state.slint";
+import { IconButton, Icons } from "../components/icon-button.slint";
+import { Spinner } from "../components/loading.slint";
+import { TrackMenu } from "../components/track-menu.slint";
+
+component Time inherits Text {
+    in property <float> seconds;
+
+    property <int> total: max(0, floor(root.seconds));
+    property <int> h: floor(root.total / 3600);
+    property <int> m: floor(mod(root.total, 3600) / 60);
+    property <int> s: mod(root.total, 60);
+
+    text: (h > 0 ? h + ":" + (m < 10 ? "0" : "") : "") + m + ":" + (s < 10 ? "0" : "") + s;
+    color: white;
+    vertical-alignment: center;
+}
+
+export component Player inherits Rectangle {
+    // The controls hide after a while without mouse movement.
+    property <bool> active: true;
+    property <bool> menu-open;
+    property <bool> show-controls: root.active || root.menu-open || PlayerState.paused;
+
+    function wake() {
+        root.active = true;
+        hide-timer.restart();
+    }
+
+    hide-timer := Timer {
+        interval: 3s;
+        running: root.active;
+        triggered => { root.active = false; }
+    }
+
+    init => { keys.focus(); }
+
+    Image {
+        source: PlayerState.texture;
+        width: 100%;
+        height: 100%;
+    }
+
+    keys := FocusScope {
+        width: 100%;
+        height: 100%;
+
+        // Captured, so that a slider that was clicked doesn't take the arrow keys.
+        capture-key-pressed(event) => {
+            if (event.text == " " || event.text == "k") {
+                PlayerState.toggle-pause();
+            } else if (event.text == Key.LeftArrow) {
+                PlayerState.skip(-10);
+            } else if (event.text == Key.RightArrow) {
+                PlayerState.skip(10);
+            } else if (event.text == "f") {
+                PlayerState.toggle-fullscreen();
+            } else if (event.text == "m") {
+                PlayerState.toggle-mute();
+            } else if (event.text == Key.Escape) {
+                if (PlayerState.fullscreen) {
+                    PlayerState.toggle-fullscreen();
+                } else {
+                    AppState.back();
+                }
+            } else {
+                return reject;
+            }
+            root.wake();
+            return accept;
+        }
+
+        // Everything is inside this area, so it sees all mouse movement.
+        area := TouchArea {
+            width: 100%;
+            height: 100%;
+            mouse-cursor: controls.visible ? default : none;
+            changed mouse-x => { root.wake(); }
+            changed mouse-y => { root.wake(); }
+            clicked => { PlayerState.toggle-pause(); }
+            // The two clicks have paused and unpaused.
+            double-clicked => { PlayerState.toggle-fullscreen(); }
+
+            if PlayerState.loading: Spinner { }
+
+            controls := Rectangle {
+                width: 100%;
+                height: 100%;
+                opacity: root.show-controls ? 1 : 0;
+                animate opacity { duration: 200ms; }
+                // Not only transparent: buttons would still react to the mouse,
+                // and show their own cursor.
+                visible: self.opacity > 0;
+                changed visible => {
+                    if (area.has-hover) {
+                        PlayerState.refresh-cursor(area.mouse-x, area.mouse-y);
+                    }
+                }
+
+                Rectangle {
+                    y: 0px;
+                    height: 88px;
+                    background: @linear-gradient(180deg, #000000c0, #00000000);
+                }
+
+                HorizontalLayout {
+                    x: 8px;
+                    y: 8px;
+                    width: parent.width - 16px;
+                    height: 40px;
+                    spacing: 8px;
+
+                    IconButton {
+                        icon: Icons.back;
+                        label: "Back";
+                        clicked => { AppState.back(); }
+                    }
+
+                    Text {
+                        text: PlayerState.video-title;
+                        color: white;
+                        font-size: 16px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+
+                Rectangle {
+                    y: parent.height - self.height;
+                    height: 128px;
+                    background: @linear-gradient(0deg, #000000d0, #00000000);
+                }
+
+                Rectangle {
+                    y: parent.height - self.height;
+                    height: 88px;
+
+                    // Swallows clicks between the controls, so they don't pause.
+                    TouchArea { }
+
+                    VerticalLayout {
+                        padding: 8px;
+                        padding-top: 0px;
+
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            spacing: 12px;
+
+                            Time { seconds: PlayerState.video-position; }
+
+                            Slider {
+                                horizontal-stretch: 1;
+                                minimum: 0;
+                                maximum: max(1, PlayerState.video-duration);
+                                value <=> PlayerState.video-position;
+                                changed(value) => { PlayerState.seek(value); }
+                            }
+
+                            Time { seconds: PlayerState.video-duration; }
+                        }
+
+                        HorizontalLayout {
+                            height: 40px;
+                            spacing: 4px;
+
+                            IconButton {
+                                icon: Icons.rewind;
+                                label: "Back 10 seconds";
+                                clicked => { PlayerState.skip(-10); }
+                            }
+
+                            IconButton {
+                                icon: PlayerState.paused ? Icons.play : Icons.pause;
+                                label: PlayerState.paused ? "Play" : "Pause";
+                                clicked => { PlayerState.toggle-pause(); }
+                            }
+
+                            IconButton {
+                                icon: Icons.forward;
+                                label: "Forward 10 seconds";
+                                clicked => { PlayerState.skip(10); }
+                            }
+
+                            IconButton {
+                                icon: PlayerState.muted ? Icons.muted : Icons.volume;
+                                label: PlayerState.muted ? "Unmute" : "Mute";
+                                clicked => { PlayerState.toggle-mute(); }
+                            }
+
+                            Slider {
+                                width: 100px;
+                                minimum: 0;
+                                maximum: 100;
+                                value <=> PlayerState.video-volume;
+                                changed(value) => { PlayerState.set-volume(value); }
+                            }
+
+                            Rectangle { horizontal-stretch: 1; }
+
+                            speed := TrackMenu {
+                                text: PlayerState.playback-speed + "×";
+                                label: "Speed";
+                                menu-width: 110px;
+                                // The ids are percentages.
+                                tracks: [
+                                    { id: 50, label: "0.5×" },
+                                    { id: 75, label: "0.75×" },
+                                    { id: 100, label: "1×" },
+                                    { id: 125, label: "1.25×" },
+                                    { id: 150, label: "1.5×" },
+                                    { id: 200, label: "2×" },
+                                ];
+                                current-id: round(PlayerState.playback-speed * 100);
+                                selected(id) => { PlayerState.set-speed(id / 100); }
+                                changed is-open => { root.menu-open = self.is-open; root.wake(); }
+                            }
+
+                            TrackMenu {
+                                icon: Icons.audio;
+                                label: "Audio";
+                                tracks: PlayerState.audio-tracks;
+                                current-id: PlayerState.current-audio-id;
+                                selected(id) => { PlayerState.select-audio(id); }
+                                changed is-open => { root.menu-open = self.is-open; root.wake(); }
+                            }
+
+                            TrackMenu {
+                                icon: Icons.subtitles;
+                                label: "Subtitles";
+                                tracks: PlayerState.subtitle-tracks;
+                                current-id: PlayerState.current-subtitle-id;
+                                selected(id) => { PlayerState.select-subtitle(id); }
+                                changed is-open => { root.menu-open = self.is-open; root.wake(); }
+                            }
+
+                            IconButton {
+                                icon: PlayerState.fullscreen ? Icons.exit-fullscreen : Icons.fullscreen;
+                                label: PlayerState.fullscreen ? "Exit full screen" : "Full screen";
+                                clicked => { PlayerState.toggle-fullscreen(); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,55 @@
+export component Spinner inherits Path {
+    in property <color> color: #7c5cff;
+    in property <length> thickness: 4px;
+    in property <duration> period: 900ms;
+
+    // 0..360deg, driven by the global animation clock
+    property <angle> start: mod(animation-tick(), period) / period * 360deg;
+    property <angle> end: start + 270deg;
+
+    width: 48px;
+    height: 48px;
+    viewbox-width: 100;
+    viewbox-height: 100;
+    stroke: color;
+    stroke-width: thickness;
+    stroke-line-cap: round;
+
+    MoveTo {
+        x: 50 + 44 * cos(root.start);
+        y: 50 + 44 * sin(root.start);
+    }
+    ArcTo {
+        radius-x: 44;
+        radius-y: 44;
+        x: 50 + 44 * cos(root.end);
+        y: 50 + 44 * sin(root.end);
+        large-arc: true;
+        sweep: true;
+    }
+}
+
+export component LoadingOverlay inherits Rectangle {
+    in property <string> text: "Loading…";
+
+    background: #000000a0;
+
+    // swallow clicks so controls underneath can't be pressed
+    TouchArea { }
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 12px;
+
+        HorizontalLayout {
+            alignment: center;
+            Spinner { }
+        }
+
+        Text {
+            text: root.text;
+            color: white;
+            horizontal-alignment: center;
+        }
+    }
+}

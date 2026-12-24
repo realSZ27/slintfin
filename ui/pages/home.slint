@@ -1,0 +1,48 @@
+import { ScrollView } from "std-widgets.slint";
+import { AppState, HomeState } from "../globals/app-state.slint";
+import { CardStrip } from "../components/card-list.slint";
+import { IconButton, Icons } from "../components/icon-button.slint";
+
+export component HomePage inherits Rectangle {
+    VerticalLayout {
+        HorizontalLayout {
+            padding: 16px;
+            spacing: 8px;
+
+            Text {
+                horizontal-stretch: 1;
+                text: "Hi, " + HomeState.user-name;
+                color: white;
+                font-size: 24px;
+                font-weight: 700;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            IconButton {
+                icon: Icons.log-out;
+                label: "Log out";
+                clicked => { AppState.log-out(); }
+            }
+        }
+
+        ScrollView {
+            content-width: self.visible-width;
+            content-height: column.preferred-height;
+
+            column := VerticalLayout {
+                width: parent.visible-width;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 16px;
+                alignment: start;
+
+                for row in HomeState.rows: CardStrip {
+                    title: row.title;
+                    wide: row.wide;
+                    cards: row.cards;
+                }
+            }
+        }
+    }
+}

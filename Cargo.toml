@@ -3,11 +3,23 @@ name = "slint-jellyfin"
 version = "0.1.0"
 edition = "2024"
 
-# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+[workspace]
+members = ["jellyfin-api"]
 
 [dependencies]
+jellyfin-api = { path = "jellyfin-api" }
+reqwest = { version = "0.13", default-features = false }
+serde = { version = "1.0", features = ["derive"] }
+tokio = { version = "1.46", features = ["macros", "rt-multi-thread", "sync", "time"] }
+serde_json = "1.0"
+directories = "6.0"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+uuid = { version = "1.8", features = ["serde", "v4"] }
+glow = "0.18.0"
 libmpv2 = "7.0.1"
-slint = "1.19.0"
+# The unstable feature is for the back button of the mouse, see src/pages/mod.rs.
+slint = { version = "1.19.0", features = ["unstable-winit-030"] }
 
 [build-dependencies]
 slint-build = "1.19.0"
