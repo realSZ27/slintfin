@@ -1,5 +1,5 @@
 #!/bin/sh
-# Packs target/release/slint-jellyfin into target/Slintfin-x86_64.AppImage. Needs a
+# Packs target/release/Slintfin into target/Slintfin-x86_64.AppImage. Needs a
 # Linux with libmpv; the result only runs on systems that are at least as new.
 set -eu
 cd "$(dirname "$0")/.."
@@ -32,7 +32,7 @@ export APPIMAGE_EXTRACT_AND_RUN=1
 # The strip that comes with linuxdeploy breaks on newer libraries.
 export NO_STRIP=1
 export LDAI_OUTPUT=Slintfin-x86_64.AppImage
-cp target/release/slint-jellyfin "$build/slintfin"
+cp target/release/Slintfin "$build/slintfin"
 "$tool" --appdir "$app" \
     --executable "$build/slintfin" \
     --desktop-file packaging/slintfin.desktop \

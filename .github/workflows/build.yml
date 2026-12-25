@@ -1,7 +1,10 @@
 name: Build
 
-# Every push gets tested. A tag like v0.2.0 also makes a draft release, to look at
-# and publish by hand. "Run workflow" on the website only makes the packages.
+# Every push gets tested and packaged. A tag like v0.2.0 also makes a draft release,
+# to look at and publish by hand.
+#
+# Tags can use the caches of the main branch, but not those of other tags. So only
+# main saves them, and it makes the packages too, to have something to save.
 on:
   push:
     branches: [main]
@@ -36,16 +39,21 @@ jobs:
       - name: Install libraries (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libmpv-dev libfontconfig-dev libssl-dev
+      - run: cargo fmt -p Slintfin --check
       - uses: Swatinem/rust-cache@v2
-      - run: cargo fmt -p slint-jellyfin --check
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test --locked
 
   windows:
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+    if: github.event_name != 'pull_request'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
       - run: .\packaging\get-libmpv.ps1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo build --release --locked
         env:
           # The first is from .cargo/config.toml. The second makes it run without
@@ -54,7 +62,7 @@ jobs:
       - name: Pack
         run: |
           New-Item -ItemType Directory Slintfin | Out-Null
-          Copy-Item target\release\slint-jellyfin.exe Slintfin\Slintfin.exe
+          Copy-Item target\release\Slintfin.exe Slintfin\Slintfin.exe
           Copy-Item libs\libmpv-2.dll Slintfin
           Copy-Item LICENSE Slintfin\LICENSE.txt
           Copy-Item packaging\licenses Slintfin\licenses -Recurse
@@ -67,7 +75,7 @@ jobs:
           if-no-files-found: error
 
   linux:
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+    if: github.event_name != 'pull_request'
     # Not a newer one: the AppImage needs a glibc at least as new as the one here.
     runs-on: ubuntu-24.04
     steps:
@@ -76,6 +84,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libmpv-dev libfontconfig-dev libssl-dev \
             xvfb xauth libegl1 libgl1 libgl1-mesa-dri libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo build --release --locked
       - run: sh packaging/appimage.sh
       - name: Check that it starts
