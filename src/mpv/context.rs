@@ -17,10 +17,16 @@ const PARAM_RENDERER: sys::mpv_render_param_type = 23;
 
 /// Whether this version of mpv has more than one renderer.
 pub fn can_choose_renderer() -> bool {
+    // Came with mpv 0.43.
+    api_version() >= (2, 7)
+}
+
+/// Major and minor version of the API of the mpv that is running, which can be older
+/// or newer than the bindings.
+pub fn api_version() -> (u32, u32) {
     // SAFETY: has no requirements.
-    let version = unsafe { sys::mpv_client_api_version() };
-    // Major and minor. 2.7 came with mpv 0.43.
-    version as u32 >= (2 << 16) | 7
+    let version = unsafe { sys::mpv_client_api_version() } as u32;
+    (version >> 16, version & 0xffff)
 }
 
 pub type GetProcAddress<'a> = &'a dyn Fn(&CStr) -> *const c_void;

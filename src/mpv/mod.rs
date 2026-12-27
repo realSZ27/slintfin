@@ -125,8 +125,13 @@ fn load(mpv: &Mpv, req: &PlayRequest) -> libmpv2::Result<()> {
         "start={:.3},aid={audio},sid={subtitle}",
         req.start_seconds.unwrap_or(0.0),
     );
-    // loadfile <url> <flags> <index> <per-file options>  (index -1 = default)
-    mpv.command("loadfile", &[&req.url, "replace", "-1", &options])
+    // loadfile <url> <flags> [<index>] <per-file options>  (index -1 = default)
+    if context::api_version() >= (2, 3) {
+        mpv.command("loadfile", &[&req.url, "replace", "-1", &options])
+    } else {
+        // The index came with mpv 0.38. Ubuntu 24.04, and so the AppImage, has 0.37.
+        mpv.command("loadfile", &[&req.url, "replace", &options])
+    }
 }
 
 /// Stops playing, and frees the downloaded part of the video.
