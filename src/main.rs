@@ -31,6 +31,7 @@ mod log;
 #[allow(dead_code, unused_imports)]
 mod jellyfin;
 mod locale;
+mod memory;
 mod mpv;
 mod pages;
 mod session;
@@ -44,7 +45,13 @@ slint::include_modules!();
 fn main() {
     log::init();
     let mpv = mpv::create();
-    let rt = tokio::runtime::Runtime::new().expect("failed to start tokio");
+    // By default there would be a thread for every core, but they only wait for the
+    // server. Images are decoded on other threads.
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("failed to start tokio");
 
     // By default, Slint asks for OpenGL ES. mpv can do more with the desktop version,
     // and `Renderer::GpuNext` only draws pink with the ES driver of AMD.

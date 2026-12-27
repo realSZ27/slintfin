@@ -16,10 +16,19 @@ const SESSION: &str = "session.json";
 pub const SETTINGS: &str = "settings.json";
 /// The audio and subtitles picked for each show.
 pub const TRACKS: &str = "tracks.json";
+/// What the home page last showed.
+pub const HOME: &str = "home.json";
 
 pub fn path(name: &str) -> io::Result<PathBuf> {
     ProjectDirs::from("", "", "Slintfin")
         .map(|dirs| dirs.data_local_dir().join(name))
+        .ok_or_else(|| io::Error::other("no home directory"))
+}
+
+/// For downloaded images, which can be deleted at any time.
+pub fn image_folder() -> io::Result<PathBuf> {
+    ProjectDirs::from("", "", "Slintfin")
+        .map(|dirs| dirs.cache_dir().join("images"))
         .ok_or_else(|| io::Error::other("no home directory"))
 }
 
@@ -64,10 +73,14 @@ pub fn save_session(session: &Session) {
 }
 
 pub fn delete_session() {
-    let result = path(SESSION).and_then(fs::remove_file);
+    delete(SESSION);
+}
+
+pub fn delete(name: &str) {
+    let result = path(name).and_then(fs::remove_file);
     if let Err(e) = result
         && e.kind() != io::ErrorKind::NotFound
     {
-        log!("could not delete the saved session: {e}");
+        log!("could not delete {name}: {e}");
     }
 }

@@ -14,9 +14,11 @@ use tokio::task::{AbortHandle, JoinHandle};
 use uuid::Uuid;
 
 use super::{Ctx, Load, details, preview, settings, tracks};
-use crate::jellyfin::{Client, Error, PlayMethod, Playback, Result, Stream, StreamKind, Tracks};
+use crate::jellyfin::{
+    Client, Error, Item, PlayMethod, Playback, Result, Stream, StreamKind, Tracks,
+};
 use crate::settings::qualities_for;
-use crate::{App, AppState, Fact, MediaInfo, Page, PlayerState, TrackInfo, mpv, units};
+use crate::{App, AppState, Fact, MediaInfo, Page, PlayerState, TrackInfo, locale, mpv, units};
 
 const REPORT_INTERVAL: Duration = Duration::from_secs(10);
 /// The id of "Off" in the list of subtitles; the others have their stream index.
@@ -68,6 +70,10 @@ pub fn bind(app: &App, ctx: &Ctx) {
                 set_fullscreen(&app, !app.window().is_fullscreen());
             }
         }
+    });
+    app.global::<PlayerState>().on_time_of_day(|seconds| {
+        let seconds = Duration::try_from_secs_f32(seconds).unwrap_or_default();
+        locale::time_of_day(chrono::Local::now() + seconds).into()
     });
     app.global::<PlayerState>().on_refresh_cursor({
         let app = app.as_weak();
@@ -230,7 +236,7 @@ fn replace_stream(ctx: &Ctx, app: &App, playback: Playback) {
             log!("could not stop the transcode: {e}");
         }
     });
-    if start(ctx, &playback.play_request(position)) {
+    if start(ctx, playback.play_request(position)) {
         show_tracks(app, &playback);
         *ctx.0.playing.lock().unwrap() = Some(Playing::new(ctx, playback, position));
     }
@@ -324,8 +330,27 @@ pub fn set_fullscreen(app: &App, fullscreen: bool) {
     app.global::<PlayerState>().set_fullscreen(fullscreen);
 }
 
+/// The player without a video, which is still to be loaded.
+pub fn show(app: &App, ctx: &Ctx, item: Option<&Item>) -> bool {
+    let state = app.global::<PlayerState>();
+    state.set_loading(true);
+    state.set_video_title(item.map(Item::full_title).unwrap_or_default().into());
+    // Those of the last video.
+    state.set_audio_tracks(ModelRc::default());
+    state.set_subtitle_tracks(ModelRc::default());
+    state.set_qualities(ModelRc::default());
+    ctx.set_page(Page::Player);
+    true
+}
+
+/// Call when leaving the page.
+pub fn release(app: &App) {
+    // `src/mpv/` deletes what this shows.
+    app.global::<PlayerState>().set_texture(Default::default());
+}
+
 pub async fn load_next(load_: Load, client: Client, id: Uuid) -> Result<()> {
-    let page = client.media_page(id).await?;
+    let page = client.media_page(id, None).await?;
     let episode = details::play_target(&client, &page.item, &page.children).await?;
     let episode = episode.ok_or(Error::NotPlayable)?;
     load(load_, client, episode.id, false).await
@@ -343,7 +368,7 @@ pub async fn load(load: Load, client: Client, id: Uuid, from_start: bool) -> Res
     let ctx = load.ctx.clone();
     let next = load.clone();
     load.ui(move |app| {
-        if !start(&ctx, &playback.play_request(position)) {
+        if !start(&ctx, playback.play_request(position)) {
             return;
         }
         // Only fits the video it was set for.
@@ -355,7 +380,7 @@ pub async fn load(load: Load, client: Client, id: Uuid, from_start: bool) -> Res
     Ok(())
 }
 
-fn start(ctx: &Ctx, request: &mpv::PlayRequest) -> bool {
+fn start(ctx: &Ctx, request: mpv::PlayRequest) -> bool {
     // The page first: mpv only gets to draw while it is showing.
     ctx.set_page(Page::Player);
     if let Some(app) = ctx.app() {
@@ -400,13 +425,14 @@ impl Ctx {
     /// Stops the player. The returned task ends once the server knows.
     pub(super) fn stop_playback(&self) -> JoinHandle<()> {
         let playing = self.0.playing.lock().unwrap().take();
+        if playing.is_some() {
+            self.0.pages.lock().unwrap().outdate();
+        }
         if let Some(app) = self.app() {
             preview::clear(&app, self);
         }
         let position = mpv_position(self.0.mpv);
-        if let Err(e) = self.0.mpv.command("stop", &[]) {
-            log!("stop failed: {e}");
-        }
+        mpv::stop(self.0.mpv);
         self.0.rt.spawn(async move {
             let Some(playing) = playing else { return };
             playing.reporter.abort();

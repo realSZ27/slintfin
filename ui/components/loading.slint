@@ -29,6 +29,28 @@ export component Spinner inherits Path {
     }
 }
 
+// A thin line that moves along the top of the page, if that takes a while.
+export component LoadingBar inherits Rectangle {
+    property <bool> show;
+
+    height: 3px;
+    clip: true;
+
+    Timer {
+        interval: 200ms;
+        running: !root.show;
+        triggered => { root.show = true; }
+    }
+
+    if root.show: Rectangle {
+        property <float> progress: mod(animation-tick(), 1200ms) / 1200ms;
+
+        x: -self.width + (parent.width + self.width) * self.progress;
+        width: 30%;
+        background: #7c5cff;
+    }
+}
+
 export component LoadingOverlay inherits Rectangle {
     in property <string> text: "Loading…";
 

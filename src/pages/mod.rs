@@ -1,18 +1,21 @@
 //! Fills the pages in `ui/pages/` with data, and moves between them.
 //!
-//! Every page works the same way: [`Ctx::run`] starts a task that asks the
-//! Jellyfin client for data, then [`Load::ui`] puts it into that page's Slint
-//! global. When the user moves on, the old task is stopped and its remaining
-//! updates are ignored.
+//! Every page works the same way: [`Ctx::run`] first shows what is known already,
+//! from an earlier visit or from the list that the user clicked in. Then it starts
+//! a task that asks the Jellyfin client for data, and [`Load::ui`] puts it into that
+//! page's Slint global. When the user moves on, the old task is stopped and its
+//! remaining updates are ignored.
 
 mod cards;
 mod details;
-mod home;
+pub mod home;
 mod images;
 mod library;
+mod lists;
 mod player;
 mod preview;
 pub mod profile;
+mod search;
 mod settings;
 mod tracks;
 
@@ -33,9 +36,12 @@ use slint::{
 use tokio::{runtime::Handle, task::AbortHandle};
 use uuid::Uuid;
 
-use crate::jellyfin::{Client, Error, ItemKind, Result};
+use crate::jellyfin::{Client, Error, Item, Result};
 use crate::settings::Settings;
-use crate::{App, AppState, Page, PlayerState, session, storage};
+use crate::{App, AppState, Page, PlayerState, memory, session, storage};
+
+/// How long the mouse has to be on a card to load its page.
+const HOVER_TIME: Duration = Duration::from_millis(60);
 
 /// A place the back button can return to.
 #[derive(Clone)]
@@ -49,6 +55,7 @@ pub enum Route {
     },
     /// Whatever comes next in a series or season.
     PlayNext(Uuid),
+    Search,
     Settings,
     Profile,
 }
@@ -69,8 +76,15 @@ struct Shared {
     task: Mutex<Option<AbortHandle>>,
     playing: Mutex<Option<player::Playing>>,
     preview: Mutex<preview::Preview>,
+    home: Mutex<Option<home::Home>>,
+    search: Mutex<search::Search>,
     library: Mutex<library::Library>,
+    lists: Mutex<lists::Lists>,
     details: Mutex<Option<details::Shown>>,
+    /// Details pages that were open before.
+    pages: Mutex<details::Pages>,
+    /// Loads the page of the item below the mouse.
+    prefetch: Mutex<Option<AbortHandle>>,
     settings: Mutex<Settings>,
     /// The audio and subtitles the user picked: by item, and by show.
     picked: Mutex<HashMap<Uuid, tracks::Picked>>,
@@ -90,19 +104,30 @@ impl Ctx {
             task: Mutex::default(),
             playing: Mutex::default(),
             preview: Mutex::default(),
+            home: Mutex::default(),
+            search: Mutex::default(),
             library: Mutex::default(),
+            lists: Mutex::default(),
             details: Mutex::default(),
+            pages: Mutex::default(),
+            prefetch: Mutex::default(),
             settings: Mutex::new(storage::load(storage::SETTINGS).unwrap_or_default()),
             picked: Mutex::default(),
             remembered: Mutex::new(storage::load(storage::TRACKS).unwrap_or_default()),
             images: images::Images::default(),
         }));
         ctx.bind(app);
+        lists::bind(app, &ctx);
+        search::bind(app, &ctx);
         library::bind(app, &ctx);
         details::bind(app, &ctx);
         player::bind(app, &ctx);
         preview::bind(app, &ctx);
         settings::bind(app, &ctx);
+        ctx.rt().spawn_blocking({
+            let ctx = ctx.clone();
+            move || ctx.0.images.trim()
+        });
         ctx
     }
 
@@ -127,15 +152,28 @@ impl Ctx {
             }
         });
         let ctx = self.clone();
+        state.on_hovered(move |id| {
+            if let Ok(id) = Uuid::parse_str(&id) {
+                ctx.prefetch(id);
+            }
+        });
+        let ctx = self.clone();
         state.on_back(move || ctx.back());
         let ctx = self.clone();
         state.on_home(move || ctx.reset(Route::Home));
+        let ctx = self.clone();
+        state.on_open_search(move || {
+            if let Some(app) = ctx.app() {
+                search::clear(&app, &ctx);
+            }
+            ctx.open(Route::Search);
+        });
         let ctx = self.clone();
         state.on_open_settings(move || ctx.open(Route::Settings));
         let ctx = self.clone();
         state.on_open_profile(move || ctx.open(Route::Profile));
         let ctx = self.clone();
-        state.on_retry(move || ctx.show_current());
+        state.on_retry(move || ctx.show_current(false));
 
         // Slint gives mouse buttons only to the element below the pointer.
         let ctx = self.clone();
@@ -165,12 +203,27 @@ impl Ctx {
     }
 
     pub fn set_page(&self, page: Page) {
-        if let Some(app) = self.app() {
-            if page != Page::Player {
-                player::set_fullscreen(&app, false);
-            }
-            app.global::<AppState>().set_page(page);
+        let Some(app) = self.app() else { return };
+        let state = app.global::<AppState>();
+        state.set_loading(false);
+        let old = state.get_page();
+        if old == page {
+            return;
         }
+        if page != Page::Player {
+            player::set_fullscreen(&app, false);
+        }
+        state.set_page(page);
+        // Frees the images of the old page. They are on disk if it opens again.
+        match old {
+            Page::Home => home::release(&app, self),
+            Page::Search => search::release(&app, self),
+            Page::Library => library::release(&app, self),
+            Page::Details => details::release(&app, self),
+            Page::Player => player::release(&app),
+            _ => {}
+        }
+        memory::free_soon(&app);
     }
 
     fn client(&self) -> Option<Client> {
@@ -183,14 +236,82 @@ impl Ctx {
     }
 
     pub fn open(&self, route: Route) {
+        self.save_scroll();
         self.0.history.lock().unwrap().push(route);
-        self.show_current();
+        self.show_current(false);
     }
 
     /// Makes `route` the only page in the history.
     pub fn reset(&self, route: Route) {
+        self.save_scroll();
         *self.0.history.lock().unwrap() = vec![route];
-        self.show_current();
+        if let Some(app) = self.app() {
+            home::scroll_to_top(&app);
+        }
+        self.show_current(false);
+    }
+
+    fn save_scroll(&self) {
+        if let Some(app) = self.app() {
+            details::save_scroll(&app, self);
+        }
+    }
+
+    /// What some list or page already has about an item.
+    fn known_item(&self, id: Uuid) -> Option<Item> {
+        if let Some(item) = self.0.pages.lock().unwrap().item(id) {
+            return Some(item.clone());
+        }
+        if let Some(item) = self.0.lists.lock().unwrap().item(id) {
+            return Some(item.clone());
+        }
+        self.0.library.lock().unwrap().find(id).cloned()
+    }
+
+    /// Loads the page of an item that the user will probably click, because the
+    /// mouse is on it.
+    fn prefetch(&self, id: Uuid) {
+        let (Some(app), Some(client)) = (self.app(), self.client()) else {
+            return;
+        };
+        let known = self.known_item(id);
+        let widths = details::picture_widths(&app);
+        let ctx = self.clone();
+        let task = self.0.rt.spawn(async move {
+            // The mouse may only be passing by.
+            tokio::time::sleep(HOVER_TIME).await;
+            if let Some(item) = known.as_ref().filter(|item| lists::is_container(item.kind)) {
+                library::prefetch(&ctx, &client, item).await;
+                return;
+            }
+            if ctx.0.pages.lock().unwrap().is_fresh(id) {
+                return;
+            }
+            let Ok(page) = client.media_page(id, known.as_ref()).await else {
+                return;
+            };
+            if lists::is_container(page.item.kind) {
+                return;
+            }
+            let item = page.item.clone();
+            let Ok(data) = details::fetch(&client, page).await else {
+                return;
+            };
+            let weak = ctx.0.app.clone();
+            let _ = weak.upgrade_in_event_loop({
+                let ctx = ctx.clone();
+                move |app| details::store(&app, &ctx, data)
+            });
+            details::fetch_pictures(&ctx, &client, &item, widths).await;
+        });
+        self.stop_prefetch();
+        *self.0.prefetch.lock().unwrap() = Some(task.abort_handle());
+    }
+
+    fn stop_prefetch(&self) {
+        if let Some(task) = self.0.prefetch.lock().unwrap().take() {
+            task.abort();
+        }
     }
 
     /// Continues with another video. The player stays open, and in fullscreen.
@@ -206,31 +327,55 @@ impl Ctx {
         if let Some(app) = self.app() {
             app.global::<PlayerState>().set_loading(true);
         }
-        self.run(false, move |load, client| {
+        let show = |_: &App, _: &Ctx| true;
+        self.run(show, move |load, client| {
             player::load(load, client, id, false)
         });
     }
 
     fn back(&self) {
+        self.save_scroll();
         self.0.history.lock().unwrap().pop();
-        self.show_current();
+        self.show_current(true);
     }
 
-    fn show_current(&self) {
+    /// `back` returns to where the page was scrolled to.
+    fn show_current(&self, back: bool) {
         let route = self.0.history.lock().unwrap().last().cloned();
         match route {
-            Some(Route::Home) => self.run(true, home::load),
-            Some(Route::Item(id)) => {
-                self.run(true, move |load, client| load_item(load, client, id));
+            Some(Route::Home) => {
+                // Libraries opened from here start without the last one's search.
+                self.0.library.lock().unwrap().close();
+                self.run(home::show, home::load);
             }
-            Some(Route::Play { id, from_start }) => self.run(true, move |load, client| {
-                player::load(load, client, id, from_start)
-            }),
-            Some(Route::PlayNext(id)) => self.run(true, move |load, client| {
-                player::load_next(load, client, id)
-            }),
-            Some(Route::Settings) => self.run(true, settings::load),
-            Some(Route::Profile) => self.run(true, profile::load),
+            Some(Route::Item(id)) => {
+                let known = self.known_item(id);
+                let item = known.clone();
+                let show = move |app: &App, ctx: &Ctx| match item {
+                    Some(item) if lists::is_container(item.kind) => library::show(app, ctx, id),
+                    item => {
+                        library::show(app, ctx, id)
+                            || details::show(app, ctx, id, item.as_ref(), back)
+                    }
+                };
+                self.run(show, move |load, client| load_item(load, client, id, known));
+            }
+            Some(Route::Play { id, from_start }) => {
+                let known = self.known_item(id);
+                let show = move |app: &App, ctx: &Ctx| player::show(app, ctx, known.as_ref());
+                self.run(show, move |load, client| {
+                    player::load(load, client, id, from_start)
+                });
+            }
+            Some(Route::PlayNext(id)) => {
+                let show = |app: &App, ctx: &Ctx| player::show(app, ctx, None);
+                self.run(show, move |load, client| {
+                    player::load_next(load, client, id)
+                });
+            }
+            Some(Route::Search) => self.run(search::show, |_, _| async { Ok(()) }),
+            Some(Route::Settings) => self.run(settings::show_page, settings::load),
+            Some(Route::Profile) => self.run(profile::show_page, profile::load),
             // Backed out of the first page.
             None => session::restore(self),
         }
@@ -241,10 +386,18 @@ impl Ctx {
         self.stop_playback();
         self.next_load();
         self.0.history.lock().unwrap().clear();
-        self.release_pages();
-        self.0.library.lock().unwrap().close();
+        self.stop_prefetch();
+        self.0.library.lock().unwrap().clear();
+        self.0.pages.lock().unwrap().clear();
         self.0.picked.lock().unwrap().clear();
-        self.0.images.clear();
+        if let Some(app) = self.app() {
+            search::clear(&app, self);
+        }
+        home::forget(self);
+        self.0.rt.spawn_blocking({
+            let ctx = self.clone();
+            move || ctx.0.images.clear()
+        });
     }
 
     /// Cancels the previous page load, and gives the [`Load`] for a new one.
@@ -267,8 +420,9 @@ impl Ctx {
         }
     }
 
-    /// Loads a page in the background, with a spinner if `spinner` is set.
-    fn run<F>(&self, spinner: bool, work: impl FnOnce(Load, Client) -> F)
+    /// Loads a page in the background. Before that, `show` can show what is known
+    /// already. If it returns false, the old page stays until the new one is there.
+    fn run<F>(&self, show: impl FnOnce(&App, &Ctx) -> bool, work: impl FnOnce(Load, Client) -> F)
     where
         F: Future<Output = Result<()>> + Send + 'static,
     {
@@ -278,9 +432,10 @@ impl Ctx {
         let Some(client) = self.client() else {
             return session::restore(self);
         };
-        if spinner {
-            self.set_page(Page::Loading);
-            self.release_pages();
+        self.stop_prefetch();
+        if let Some(app) = self.app() {
+            let shown = show(&app, self);
+            app.global::<AppState>().set_loading(!shown);
         }
         let work = work(load.clone(), client);
         let task = self.0.rt.spawn(async move {
@@ -291,16 +446,6 @@ impl Ctx {
             }
         });
         *self.0.task.lock().unwrap() = Some(task.abort_handle());
-    }
-
-    /// Frees the images of pages that are not showing. They load again anyway
-    /// when the user comes back.
-    fn release_pages(&self) {
-        if let Some(app) = self.app() {
-            home::release(&app);
-            library::release(&app, self);
-            details::release(&app);
-        }
     }
 
     fn show_error(&self, message: &str) {
@@ -349,19 +494,28 @@ impl Load {
     }
 }
 
-async fn load_item(load: Load, client: Client, id: Uuid) -> Result<()> {
-    let page = client.media_page(id).await?;
-    match page.item.kind {
-        ItemKind::CollectionFolder
-        | ItemKind::UserView
-        | ItemKind::Folder
-        | ItemKind::BoxSet
-        | ItemKind::Playlist
-        | ItemKind::PlaylistsFolder
-        | ItemKind::ManualPlaylistsFolder
-        | ItemKind::PhotoAlbum
-        | ItemKind::MusicArtist
-        | ItemKind::MusicAlbum => library::load(load, client, page.item).await,
-        _ => details::load(load, client, page).await,
+/// `known` is what a list says about the item.
+async fn load_item(load: Load, client: Client, id: Uuid, known: Option<Item>) -> Result<()> {
+    let Some(item) = known else {
+        let page = client.media_page(id, None).await?;
+        let item = page.item.clone();
+        if lists::is_container(item.kind) {
+            return library::load(load, client, item).await;
+        }
+        details::load(&load, &client, page).await?;
+        details::load_rows(&load, &client, &item).await;
+        return Ok(());
+    };
+    if lists::is_container(item.kind) {
+        return library::load(load, client, item).await;
     }
+    let page = async {
+        if load.ctx.0.pages.lock().unwrap().is_fresh(id) {
+            return Ok(());
+        }
+        let page = client.media_page(id, Some(&item)).await?;
+        details::load(&load, &client, page).await
+    };
+    let rows = details::load_rows(&load, &client, &item);
+    tokio::join!(page, rows).0
 }

@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, FixedOffset};
 use jellyfin_api::models as dto;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{CollectionType, Error, ImageRef, ImageType, ItemKind, Result};
@@ -54,7 +55,7 @@ impl User {
 }
 
 /// Anything in Jellyfin's tree: a library, movie, series, season, episode...
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Item {
     pub id: Uuid,
     pub kind: ItemKind,
@@ -90,7 +91,7 @@ pub struct Item {
 }
 
 /// The current user's state for an item.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct UserData {
     pub played: bool,
     pub favorite: bool,

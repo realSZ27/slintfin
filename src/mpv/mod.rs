@@ -59,7 +59,7 @@ mod tracks;
 pub use context::can_choose_renderer;
 pub use controls::bind_controls;
 pub use events::spawn_event_thread;
-pub use render::{install_renderer, set_renderer};
+pub use render::{install_renderer, play, set_renderer};
 pub use stats::stats;
 pub use tracks::{ExternalSubtitle, Subtitle, select_tracks};
 
@@ -114,8 +114,8 @@ pub fn set_buffer(mpv: &Mpv, size: i32) {
     }
 }
 
-/// Starts playing `req`, replacing whatever is playing.
-pub fn play(mpv: &Mpv, req: &PlayRequest) -> libmpv2::Result<()> {
+/// Starts playing `req`, replacing whatever is playing. Only [`play`] calls this.
+fn load(mpv: &Mpv, req: &PlayRequest) -> libmpv2::Result<()> {
     // Global option, so set it every time.
     mpv.set_property("force-media-title", req.title.as_str())?;
     // `pause` outlives the file it was set on.
@@ -127,6 +127,14 @@ pub fn play(mpv: &Mpv, req: &PlayRequest) -> libmpv2::Result<()> {
     );
     // loadfile <url> <flags> <index> <per-file options>  (index -1 = default)
     mpv.command("loadfile", &[&req.url, "replace", "-1", &options])
+}
+
+/// Stops playing, and frees the downloaded part of the video.
+pub fn stop(mpv: &Mpv) {
+    render::forget_request();
+    if let Err(e) = mpv.command("stop", &[]) {
+        log!("stop failed: {e}");
+    }
 }
 
 /// Call after the window closed. The render context was already dropped in

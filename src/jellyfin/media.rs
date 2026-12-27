@@ -11,7 +11,7 @@ use super::{
     models::items_from_dto,
 };
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct MediaPage {
     pub item: Item,
     pub details: Details,
@@ -20,7 +20,7 @@ pub struct MediaPage {
 }
 
 /// What the page lists below the item itself.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub enum Children {
     /// Series: its seasons, and the episode a "Play" button should start. The
     /// server may have no suggestion; fall back to the first episode then.
@@ -31,6 +31,7 @@ pub enum Children {
     /// Season: its episodes.
     Episodes(Vec<Item>),
     /// Movie, episode, or any other kind of item.
+    #[default]
     None,
 }
 
@@ -44,25 +45,19 @@ pub struct Person {
 }
 
 impl Client {
-    pub async fn media_page(&self, id: Uuid) -> Result<MediaPage> {
-        let mut dto = self.item_dto(id).await?;
+    /// `known` is the same item from a list, if there is one. It allows to ask for
+    /// everything at once.
+    pub async fn media_page(&self, id: Uuid, known: Option<&Item>) -> Result<MediaPage> {
+        let (mut dto, children) = match known {
+            Some(item) => tokio::try_join!(self.item_dto(id), self.children(item))?,
+            None => (self.item_dto(id).await?, Children::None),
+        };
         let details = Details::take_from(&mut dto);
         let people = dto.people.take().flatten().unwrap_or_default();
         let item = Item::from_dto(dto)?;
-
-        let children = match (item.kind, item.series_id) {
-            (ItemKind::Series, _) => {
-                let (seasons, next_up) =
-                    tokio::try_join!(self.seasons(id), self.next_up(Some(id), 1))?;
-                Children::Seasons {
-                    seasons,
-                    next_up: next_up.into_iter().next(),
-                }
-            }
-            (ItemKind::Season, Some(series_id)) => {
-                Children::Episodes(self.episodes(series_id, id).await?)
-            }
-            _ => Children::None,
+        let children = match known {
+            Some(_) => children,
+            None => self.children(&item).await?,
         };
 
         Ok(MediaPage {
@@ -70,6 +65,23 @@ impl Client {
             details,
             cast: people.into_iter().map(Person::from_dto).collect(),
             children,
+        })
+    }
+
+    async fn children(&self, item: &Item) -> Result<Children> {
+        Ok(match (item.kind, item.series_id) {
+            (ItemKind::Series, _) => {
+                let (seasons, next_up) =
+                    tokio::try_join!(self.seasons(item.id), self.next_up(Some(item.id), 1))?;
+                Children::Seasons {
+                    seasons,
+                    next_up: next_up.into_iter().next(),
+                }
+            }
+            (ItemKind::Season, Some(series_id)) => {
+                Children::Episodes(self.episodes(series_id, item.id).await?)
+            }
+            _ => Children::None,
         })
     }
 

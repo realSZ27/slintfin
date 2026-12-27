@@ -1,5 +1,5 @@
 import { ComboBox, ScrollView } from "std-widgets.slint";
-import { AppState, DetailsState, Fact } from "../globals/app-state.slint";
+import { AppState, CardList, DetailsState, Fact } from "../globals/app-state.slint";
 import { CardGrid, CardStrip, Heading } from "../components/card-list.slint";
 import { ActionButton, Icon, IconButton, Icons } from "../components/icon-button.slint";
 import { LinkText } from "../components/link-text.slint";
@@ -68,6 +68,7 @@ export component DetailsPage inherits Rectangle {
     ScrollView {
         content-width: self.visible-width;
         content-height: column.preferred-height;
+        content-y <=> DetailsState.scroll;
 
         column := VerticalLayout {
             width: parent.visible-width;
@@ -95,15 +96,16 @@ export component DetailsPage inherits Rectangle {
             HorizontalLayout {
                 spacing: 20px;
 
-                if DetailsState.poster.width > 0: VerticalLayout {
+                if DetailsState.poster-ratio > 0: VerticalLayout {
                     alignment: start;
 
                     Rectangle {
                         width: 180px;
                         // Episodes have wide stills, everything else a 2:3 poster.
-                        height: self.width * DetailsState.poster.height / DetailsState.poster.width;
+                        height: self.width * DetailsState.poster-ratio;
                         border-radius: 8px;
                         clip: true;
+                        background: #24242c;
 
                         Image {
                             width: 100%;
@@ -324,24 +326,28 @@ export component DetailsPage inherits Rectangle {
                 Heading { text: DetailsState.children-title; }
 
                 CardGrid {
+                    list: CardList.children;
                     cards: DetailsState.children;
                     wide: DetailsState.children-wide;
                 }
             }
 
             if DetailsState.more-episodes.length > 0: CardStrip {
+                list: CardList.more-episodes;
                 title: DetailsState.more-episodes-title;
                 cards: DetailsState.more-episodes;
                 wide: true;
             }
 
             if DetailsState.cast.length > 0: CardStrip {
+                list: CardList.cast;
                 title: "Cast & crew";
                 cards: DetailsState.cast;
                 clickable: false;
             }
 
             if DetailsState.similar.length > 0: CardStrip {
+                list: CardList.similar;
                 title: "More like this";
                 cards: DetailsState.similar;
             }

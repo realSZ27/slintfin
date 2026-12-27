@@ -77,7 +77,6 @@ impl Client {
             dto::SortOrder::Ascending
         };
         let params = library_api::GetItemsParams {
-            user_id: self.user_id(),
             parent_id: Some(parent.id.to_string()),
             start_index: Some(query.start),
             limit: Some(query.limit),
@@ -86,7 +85,47 @@ impl Client {
             include_item_types: kind.map(|kind| vec![kind]),
             sort_by: Some(vec![query.sort_by]),
             sort_order: Some(vec![order]),
+            name_starts_with: match query.letter {
+                Some(Letter::Letter(letter)) => Some(letter.to_string()),
+                _ => None,
+            },
+            name_less_than: (query.letter == Some(Letter::Other)).then(|| "A".to_string()),
+            ..self.all_items()
+        };
+        let result = library_api::get_items(&self.config, params).await?;
+        Ok(Page {
+            items: items_from_dto(result.items.unwrap_or_default())?,
+            total: result.total_record_count.unwrap_or(0),
+        })
+    }
+
+    /// The best matches in all libraries.
+    pub async fn search(&self, text: &str, kinds: &[ItemKind], limit: i32) -> Result<Vec<Item>> {
+        let params = library_api::GetItemsParams {
+            limit: Some(limit),
+            recursive: Some(true),
+            search_term: Some(text.to_string()),
+            include_item_types: Some(kinds.to_vec()),
+            enable_total_record_count: Some(false),
+            ..self.all_items()
+        };
+        let result = library_api::get_items(&self.config, params).await?;
+        items_from_dto(result.items.unwrap_or_default())
+    }
+
+    /// For `get_items`: everything the user can see, without any filter.
+    fn all_items(&self) -> library_api::GetItemsParams {
+        library_api::GetItemsParams {
+            user_id: self.user_id(),
             collapse_box_set_items: Some(false),
+            parent_id: None,
+            start_index: None,
+            limit: None,
+            recursive: None,
+            search_term: None,
+            include_item_types: None,
+            sort_by: None,
+            sort_order: None,
             max_official_rating: None,
             has_theme_song: None,
             has_theme_video: None,
@@ -157,23 +196,15 @@ impl Client {
             is3_d: None,
             series_status: None,
             name_starts_with_or_greater: None,
-            name_starts_with: match query.letter {
-                Some(Letter::Letter(letter)) => Some(letter.to_string()),
-                _ => None,
-            },
-            name_less_than: (query.letter == Some(Letter::Other)).then(|| "A".to_string()),
+            name_starts_with: None,
+            name_less_than: None,
             studio_ids: None,
             genre_ids: None,
             audio_languages: None,
             subtitle_languages: None,
             enable_total_record_count: None,
             enable_images: None,
-        };
-        let result = library_api::get_items(&self.config, params).await?;
-        Ok(Page {
-            items: items_from_dto(result.items.unwrap_or_default())?,
-            total: result.total_record_count.unwrap_or(0),
-        })
+        }
     }
 
     /// "Continue watching": videos that were started but not finished.

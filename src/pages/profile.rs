@@ -2,9 +2,9 @@
 
 use slint::{ComponentHandle, ModelRc, VecModel};
 
-use super::{Load, details::long_date, images};
+use super::{Ctx, Load, details::long_date};
 use crate::jellyfin::{Client, Result};
-use crate::{App, AppState, Fact, Page, ProfileState, locale};
+use crate::{App, Fact, Page, ProfileState, locale};
 
 /// The user changed.
 pub fn show_name(app: &App, name: &str) {
@@ -13,6 +13,7 @@ pub fn show_name(app: &App, name: &str) {
     let initial: String = name.chars().take(1).flat_map(char::to_uppercase).collect();
     state.set_initial(initial.into());
     state.set_picture(Default::default());
+    state.set_facts(ModelRc::default());
 }
 
 /// Until then, the page has the initial of the name.
@@ -22,9 +23,18 @@ pub async fn load_picture(load: &Load, client: &Client) {
         Ok(None) => return,
         Err(e) => return log!("could not load the profile picture: {e}"),
     };
-    images::show_file(load, &file, |app, image| {
-        app.global::<ProfileState>().set_picture(image);
-    });
+    if let Some(picture) = load.ctx.0.images.decode(file).await {
+        load.ui(move |app| {
+            app.global::<ProfileState>()
+                .set_picture(picture.into_image());
+        });
+    }
+}
+
+/// With the facts from the last visit, if there was one.
+pub fn show_page(_: &App, ctx: &Ctx) -> bool {
+    ctx.set_page(Page::Profile);
+    true
 }
 
 pub async fn load(load: Load, client: Client) -> Result<()> {
@@ -63,7 +73,6 @@ pub async fn load(load: Load, client: Client) -> Result<()> {
     load.ui(move |app| {
         app.global::<ProfileState>()
             .set_facts(ModelRc::new(VecModel::from(facts)));
-        app.global::<AppState>().set_page(Page::Profile);
     });
     load_picture(&load, &client).await;
     Ok(())

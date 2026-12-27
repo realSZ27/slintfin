@@ -1,0 +1,50 @@
+import { LineEdit, ScrollView } from "std-widgets.slint";
+import { CardList, SearchState } from "../globals/app-state.slint";
+import { CardRows } from "../components/card-list.slint";
+import { PageHeader } from "../components/page-header.slint";
+
+export component SearchPage inherits Rectangle {
+    VerticalLayout {
+        PageHeader {
+            title: "Search";
+
+            field := LineEdit {
+                min-width: 120px;
+                preferred-width: 420px;
+                max-width: 420px;
+                placeholder-text: "Movies, shows, episodes…";
+                text <=> SearchState.text;
+                edited(text) => { SearchState.edited(text); }
+                init => {
+                    self.focus();
+                    self.select-all();
+                }
+            }
+        }
+
+        ScrollView {
+            content-width: self.visible-width;
+            content-height: column.preferred-height;
+            content-y <=> SearchState.scroll;
+
+            column := VerticalLayout {
+                width: parent.visible-width;
+                alignment: start;
+
+                if SearchState.nothing-found: HorizontalLayout {
+                    padding-left: 16px;
+
+                    Text {
+                        text: "Nothing found";
+                        color: #a0a0b0;
+                    }
+                }
+
+                CardRows {
+                    list: CardList.search;
+                    rows: SearchState.rows;
+                }
+            }
+        }
+    }
+}

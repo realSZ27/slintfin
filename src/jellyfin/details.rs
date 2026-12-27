@@ -3,7 +3,7 @@
 use chrono::NaiveDate;
 use jellyfin_api::models as dto;
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Details {
     pub original_title: Option<String>,
     pub tagline: Option<String>,
@@ -30,7 +30,7 @@ pub struct Link {
 }
 
 /// One version of a video.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct MediaSource {
     pub id: Option<String>,
     pub name: String,
@@ -53,7 +53,7 @@ pub enum StreamKind {
 }
 
 /// A video, audio or subtitle stream.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Stream {
     pub index: i32,
     pub kind: StreamKind,

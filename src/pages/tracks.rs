@@ -91,7 +91,16 @@ pub async fn for_playback(ctx: &Ctx, client: &Client, id: Uuid) -> Result<Option
     if groups(ctx) == 0 {
         return Ok(None);
     }
-    let (item, sources) = client.item_with_sources(id).await?;
+    // The page of the video, where it was started, knows its tracks already.
+    let known = {
+        let pages = ctx.0.pages.lock().unwrap();
+        let sources = pages.sources(id).filter(|sources| !sources.is_empty());
+        pages.item(id).cloned().zip(sources.map(<[_]>::to_vec))
+    };
+    let (item, sources) = match known {
+        Some(known) => known,
+        None => client.item_with_sources(id).await?,
+    };
     let preference = preference(ctx, &item);
     Ok(preference.and_then(|preference| Some(choose(&preference, sources.first()?))))
 }

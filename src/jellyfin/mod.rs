@@ -16,7 +16,7 @@
 //!
 //! let libraries = client.libraries().await?;
 //! let shows = client.items(&libraries[0], &ItemQuery::default()).await?;
-//! let page = client.media_page(shows.items[0].id).await?;
+//! let page = client.media_page(shows.items[0].id, None).await?;
 //!
 //! let playback = client.playback(episode_id, None, None).await?;
 //! mpv::play(mpv, &playback.play_request(playback.resume_position()))?;

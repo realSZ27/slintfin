@@ -1,117 +1,203 @@
-//! Downloads images in the background and hands them to the UI one by one.
-//!
-//! A decoded poster takes about 0.5 MB, twice: once here and once on the GPU.
-//! So pages only hold the images they are showing. What's kept beyond that is
-//! the compressed file, which is about 20 times smaller.
+//! Downloads images. The files are kept on disk, so that they are only downloaded
+//! once. In memory there are only the images that the UI is showing: a decoded
+//! poster takes about 0.3 MB, twice (once here and once on the GPU).
 
 use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex},
+    fs, io,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+    time::SystemTime,
 };
 
-use slint::SharedPixelBuffer;
-use tokio::{sync::Semaphore, task::JoinSet};
+use slint::{ComponentHandle, Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer};
+use tokio::sync::Semaphore;
 
-use super::Load;
-use crate::App;
 use crate::jellyfin::{Client, ImageRef};
+use crate::{App, storage};
 
-const MAX_DOWNLOADS: usize = 8;
-const MAX_CACHED_BYTES: usize = 32 * 1024 * 1024;
-
-type Key = (ImageRef, u32);
+const MAX_DOWNLOADS: usize = 12;
+const MAX_DECODERS: usize = 4;
+/// What [`Images::trim`] leaves on disk, in bytes.
+const MAX_DISK: u64 = 256 * 1024 * 1024;
 
 pub struct Images {
-    slots: Semaphore,
-    cache: Mutex<Cache>,
-}
-
-/// Recently downloaded files. Makes scrolling and going back instant.
-#[derive(Default)]
-struct Cache {
-    files: HashMap<Key, Arc<Vec<u8>>>,
-    bytes: usize,
+    downloads: Semaphore,
+    decoders: Semaphore,
+    /// `None` when there is no place for it; then nothing is kept.
+    folder: Option<PathBuf>,
 }
 
 impl Default for Images {
     fn default() -> Self {
+        let folder = storage::image_folder().and_then(|folder| {
+            fs::create_dir_all(&folder)?;
+            Ok(folder)
+        });
         Images {
-            slots: Semaphore::new(MAX_DOWNLOADS),
-            cache: Mutex::default(),
+            downloads: Semaphore::new(MAX_DOWNLOADS),
+            decoders: Semaphore::new(MAX_DECODERS),
+            folder: folder
+                .inspect_err(|e| log!("images won't be kept: {e}"))
+                .ok(),
         }
     }
 }
 
 impl Images {
+    /// `width` is in physical pixels, see [`pixels`]. `None` if there is no such
+    /// image; that's not worth an error, the UI shows a title or an icon instead.
+    pub async fn load(&self, client: &Client, image: &ImageRef, width: u32) -> Option<Picture> {
+        let file = self.fetch(client, image, width).await?;
+        let picture = self.decode(file).await;
+        if picture.is_none()
+            && let Some(path) = self.path(image, width)
+        {
+            let _ = tokio::fs::remove_file(path).await;
+        }
+        picture
+    }
+
+    /// The file, from disk or else from the server.
+    pub async fn fetch(&self, client: &Client, image: &ImageRef, width: u32) -> Option<Vec<u8>> {
+        let path = self.path(image, width);
+        if let Some(path) = &path
+            && let Ok(file) = tokio::fs::read(path).await
+        {
+            return Some(file);
+        }
+        let _slot = self.downloads.acquire().await;
+        let file = client.image(image, width).await.ok()?;
+        if let Some(path) = &path
+            && let Err(e) = write(path, &file).await
+        {
+            log!("could not keep an image: {e}");
+        }
+        Some(file)
+    }
+
+    pub async fn decode(&self, file: Vec<u8>) -> Option<Picture> {
+        let _slot = self.decoders.acquire().await;
+        let picture = tokio::task::spawn_blocking(move || Picture::decode(&file));
+        picture.await.ok()?
+    }
+
+    /// The tag changes whenever the image does, so files never get outdated.
+    fn path(&self, image: &ImageRef, width: u32) -> Option<PathBuf> {
+        let tag: String = image
+            .tag
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .collect();
+        let name = format!("{}-{}-{tag}-{width}", image.item_id.simple(), image.kind);
+        Some(self.folder.as_ref()?.join(name))
+    }
+
+    /// Deletes all files.
     pub fn clear(&self) {
-        *self.cache.lock().unwrap() = Cache::default();
+        self.delete_oldest(0);
     }
-}
 
-impl Cache {
-    fn insert(&mut self, key: Key, file: Arc<Vec<u8>>) {
-        if self.bytes + file.len() > MAX_CACHED_BYTES {
-            *self = Cache::default();
+    /// Deletes the oldest files if there are too many.
+    pub fn trim(&self) {
+        self.delete_oldest(MAX_DISK);
+    }
+
+    fn delete_oldest(&self, keep: u64) {
+        let Some(folder) = &self.folder else { return };
+        if let Err(e) = delete_oldest(folder, keep) {
+            log!("could not clean up the images: {e}");
         }
-        self.bytes += file.len();
-        if let Some(old) = self.files.insert(key, file) {
-            self.bytes -= old.len();
+    }
+}
+
+fn delete_oldest(folder: &Path, keep: u64) -> io::Result<()> {
+    let mut files = Vec::new();
+    for file in fs::read_dir(folder)? {
+        let file = file?;
+        let data = file.metadata()?;
+        if data.is_file() {
+            let modified = data.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+            files.push((modified, data.len(), file.path()));
+        }
+    }
+    let mut total: u64 = files.iter().map(|(_, size, _)| size).sum();
+    files.sort();
+    for (_, size, path) in files {
+        if total <= keep {
+            break;
+        }
+        fs::remove_file(path)?;
+        total -= size;
+    }
+    Ok(())
+}
+
+/// Never leaves half a file at `path`.
+async fn write(path: &Path, file: &[u8]) -> io::Result<()> {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let number = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let temporary = path.with_file_name(format!("{}-{number}.part", std::process::id()));
+    tokio::fs::write(&temporary, file).await?;
+    tokio::fs::rename(&temporary, path).await
+}
+
+/// A decoded image that, unlike Slint's, can move between threads.
+pub enum Picture {
+    Rgb(SharedPixelBuffer<Rgb8Pixel>),
+    Rgba(SharedPixelBuffer<Rgba8Pixel>),
+}
+
+impl Picture {
+    fn decode(file: &[u8]) -> Option<Self> {
+        let decoded = image::load_from_memory(file).ok()?;
+        // Posters rarely have transparency; without it they need a quarter less.
+        Some(if decoded.color().has_alpha() {
+            let decoded = decoded.into_rgba8();
+            let (width, height) = decoded.dimensions();
+            let pixels = SharedPixelBuffer::clone_from_slice(decoded.as_raw(), width, height);
+            Picture::Rgba(pixels)
+        } else {
+            let decoded = decoded.into_rgb8();
+            let (width, height) = decoded.dimensions();
+            let pixels = SharedPixelBuffer::clone_from_slice(decoded.as_raw(), width, height);
+            Picture::Rgb(pixels)
+        })
+    }
+
+    pub fn into_image(self) -> slint::Image {
+        match self {
+            Picture::Rgb(pixels) => slint::Image::from_rgb8(pixels),
+            Picture::Rgba(pixels) => slint::Image::from_rgba8(pixels),
         }
     }
 }
 
-/// An image, and what to do with it once it's there.
-pub struct Job {
-    pub image: ImageRef,
-    pub width: u32,
-    pub show: Box<dyn FnOnce(&App, slint::Image) + Send>,
+/// How many pixels something with this width in the `.slint` files has on the
+/// screen of the window. More than twice as many wouldn't look any better.
+pub fn pixels(app: &App, width: f32) -> u32 {
+    (width * app.window().scale_factor().clamp(1.0, 2.0)).ceil() as u32
 }
 
-pub async fn load_all(load: &Load, client: &Client, jobs: Vec<Job>) {
-    // Dropping the set, when the page is closed, cancels the downloads.
-    let mut tasks = JoinSet::new();
-    for job in jobs {
-        let (load, client) = (load.clone(), client.clone());
-        tasks.spawn(async move { load_one(&load, &client, job).await });
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deletes_the_oldest_files() {
+        let folder = std::env::temp_dir().join(format!("slintfin-test-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        for (age, name) in ["new", "old", "older"].into_iter().enumerate() {
+            let file = fs::File::create(folder.join(name)).unwrap();
+            file.set_len(10).unwrap();
+            let time = SystemTime::now() - std::time::Duration::from_secs(age as u64 * 60);
+            file.set_modified(time).unwrap();
+        }
+        delete_oldest(&folder, 30).unwrap();
+        assert!(folder.join("older").exists());
+        delete_oldest(&folder, 15).unwrap();
+        assert!(folder.join("new").exists());
+        assert!(!folder.join("old").exists() && !folder.join("older").exists());
+        delete_oldest(&folder, 0).unwrap();
+        fs::remove_dir(&folder).unwrap();
     }
-    while tasks.join_next().await.is_some() {}
-}
-
-pub async fn load_one(load: &Load, client: &Client, job: Job) {
-    let images = &load.ctx.0.images;
-    let _slot = images.slots.acquire().await;
-    // A missing image is not worth an error; the title stays visible.
-    let Some(file) = fetch(images, client, (job.image, job.width)).await else {
-        return;
-    };
-    show_file(load, &file, job.show);
-}
-
-/// Decodes an image file.
-pub fn show_file(load: &Load, file: &[u8], show: impl FnOnce(&App, slint::Image) + Send + 'static) {
-    let Ok(decoded) = image::load_from_memory(file) else {
-        return;
-    };
-    // Posters rarely have transparency; without it they need a quarter less.
-    if decoded.color().has_alpha() {
-        let decoded = decoded.into_rgba8();
-        let (width, height) = decoded.dimensions();
-        let pixels = SharedPixelBuffer::clone_from_slice(decoded.as_raw(), width, height);
-        load.ui(move |app| show(app, slint::Image::from_rgba8(pixels)));
-    } else {
-        let decoded = decoded.into_rgb8();
-        let (width, height) = decoded.dimensions();
-        let pixels = SharedPixelBuffer::clone_from_slice(decoded.as_raw(), width, height);
-        load.ui(move |app| show(app, slint::Image::from_rgb8(pixels)));
-    }
-}
-
-async fn fetch(images: &Images, client: &Client, key: Key) -> Option<Arc<Vec<u8>>> {
-    let cached = images.cache.lock().unwrap().files.get(&key).cloned();
-    if cached.is_some() {
-        return cached;
-    }
-    let file = Arc::new(client.image(&key.0, key.1).await.ok()?);
-    images.cache.lock().unwrap().insert(key, file.clone());
-    Some(file)
 }

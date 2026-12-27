@@ -62,6 +62,9 @@ export global PlayerState {
     in property <float> thumbnail-ratio;   // width / height, or 0 without thumbnails
     in property <string> preview-label;    // name of the segment there
 
+    // The time of day, this many seconds from now.
+    pure callback time-of-day(float) -> string;
+
     // Handled by Rust
     callback toggle-pause();
     callback toggle-mute();

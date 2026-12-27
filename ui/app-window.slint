@@ -1,8 +1,8 @@
 import { Palette } from "std-widgets.slint";
-import { AppState, LoginState, Page } from "globals/app-state.slint";
+import { AppState, DetailsState, LoginState, Page } from "globals/app-state.slint";
 import { PlayerState } from "globals/player-state.slint";
 import { IconButton, Icons } from "components/icon-button.slint";
-import { Spinner } from "components/loading.slint";
+import { LoadingBar, Spinner } from "components/loading.slint";
 import { LoginPage } from "pages/login.slint";
 import { HomePage } from "pages/home.slint";
 import { LibraryPage } from "pages/library.slint";
@@ -10,6 +10,7 @@ import { DetailsPage } from "pages/details.slint";
 import { Player } from "pages/player.slint";
 import { ErrorPage } from "pages/error.slint";
 import { ProfilePage } from "pages/profile.slint";
+import { SearchPage } from "pages/search.slint";
 import { SettingsPage } from "pages/settings.slint";
 
 // Only what this file exports is visible to Rust.
@@ -17,8 +18,8 @@ export {
     AspectRatio, NextEpisode, NextEpisodeTime, PlayerState, TimeRange, TrackInfo
 } from "globals/player-state.slint";
 export {
-    AppState, Card, CardPlay, CardRow, DetailsState, Fact, HomeState, LibraryState, Link, LoginState,
-    MediaInfo, Page, ProfileState, SettingsState
+    AppState, Card, CardList, CardPlay, CardRow, DetailsState, Fact, HomeState, LibraryState, Link,
+    LoginState, MediaInfo, Page, ProfileState, SearchState, SettingsState
 } from "globals/app-state.slint";
 
 export component App inherits Window {
@@ -32,7 +33,13 @@ export component App inherits Window {
     changed watching => { PlayerState.keep-awake(root.watching); }
 
     // The pages are designed for a dark background.
-    init => { Palette.color-scheme = ColorScheme.dark; }
+    init => {
+        Palette.color-scheme = ColorScheme.dark;
+        AppState.window-height = root.height;
+    }
+
+    property <length> window-height: root.height;
+    changed window-height => { AppState.window-height = root.window-height; }
 
     if AppState.page == Page.loading: Rectangle {
         Spinner { }
@@ -55,9 +62,15 @@ export component App inherits Window {
     }
     if AppState.page == Page.home: HomePage { }
     if AppState.page == Page.library: LibraryPage { }
-    if AppState.page == Page.details: DetailsPage { }
+    if AppState.page == Page.search: SearchPage { }
+    if AppState.page == Page.details: Rectangle {
+        // Every item gets a new page, instead of the scrolled one of the last item.
+        for id in DetailsState.current: DetailsPage { }
+    }
     if AppState.page == Page.player: Player { }
     if AppState.page == Page.error: ErrorPage { }
     if AppState.page == Page.settings: SettingsPage { }
     if AppState.page == Page.profile: ProfilePage { }
+
+    if AppState.loading && AppState.page != Page.loading: LoadingBar { y: 0px; }
 }

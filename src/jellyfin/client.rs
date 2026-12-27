@@ -110,6 +110,11 @@ pub(super) fn configuration(
         .default_headers(HeaderMap::from_iter([(AUTHORIZATION, auth)]))
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(30))
+        // Connecting again would slow down the first click after a while.
+        .pool_idle_timeout(Duration::from_secs(600))
+        .http2_keep_alive_interval(Duration::from_secs(45))
+        .http2_keep_alive_while_idle(true)
+        .http2_adaptive_window(true)
         .build()?;
 
     Ok(Configuration {

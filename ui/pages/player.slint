@@ -40,6 +40,24 @@ export component Player inherits Rectangle {
         hide-timer.restart();
     }
 
+    // Not a binding, because it also changes while the video doesn't.
+    property <string> ends-at;
+    function update-ends-at() {
+        root.ends-at = PlayerState.video-duration > 0
+            ? "Ends at " + PlayerState.time-of-day(
+                (PlayerState.video-duration - PlayerState.video-position) / max(0.1, PlayerState.playback-speed))
+            : "";
+    }
+
+    Timer {
+        interval: 1s;
+        running: controls.visible;
+        triggered => { root.update-ends-at(); }
+    }
+
+    property <float> duration: PlayerState.video-duration;
+    changed duration => { root.update-ends-at(); }
+
     hide-timer := Timer {
         interval: 3s;
         running: root.active;
@@ -177,6 +195,7 @@ export component Player inherits Rectangle {
                 // and show their own cursor.
                 visible: self.opacity > 0;
                 changed visible => {
+                    root.update-ends-at();
                     if (area.has-hover) {
                         PlayerState.refresh-cursor(area.mouse-x, area.mouse-y);
                     }
@@ -284,7 +303,16 @@ export component Player inherits Rectangle {
 
                             VolumeBar { }
 
-                            Rectangle { horizontal-stretch: 1; }
+                            Rectangle { width: 8px; }
+
+                            Text {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                text: root.ends-at;
+                                color: #c0c0d0;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
 
                             TrackMenu {
                                 icon: Icons.audio;

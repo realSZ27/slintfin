@@ -11,7 +11,7 @@ use image::{GenericImageView, RgbImage};
 use slint::{ComponentHandle, ModelRc, SharedPixelBuffer, VecModel};
 use tokio::task::AbortHandle;
 
-use super::{Ctx, Load, cards, images};
+use super::{Ctx, Load, cards};
 use crate::jellyfin::{
     Client, Item, ItemKind, Playback, Result, Segment, SegmentKind, Thumbnail, Trickplay,
 };
@@ -22,6 +22,9 @@ use crate::{App, NextEpisode, NextEpisodeTime, PlayerState, TimeRange};
 const END_MARGIN: Duration = Duration::from_secs(5);
 /// When to offer the next episode if nobody knows where the credits are.
 const DEFAULT_CREDITS: Duration = Duration::from_secs(30);
+
+/// Of the next episode.
+const IMAGE_WIDTH: u32 = 320;
 
 /// The data for the video in the player.
 #[derive(Default)]
@@ -117,15 +120,7 @@ pub fn load(app: &App, load: &Load, client: Client, playback: &Playback) {
             log!("could not load media segments: {e}");
             vec![]
         });
-        let job = next.as_ref().and_then(|next| {
-            Some(images::Job {
-                image: next.poster.clone()?,
-                width: 320,
-                show: Box::new(|app: &App, image| {
-                    app.global::<PlayerState>().set_next_episode_image(image);
-                }),
-            })
-        });
+        let image = next.as_ref().and_then(|next| next.poster.clone());
         let runtime = playback.item.runtime;
         let ctx = load.ctx.clone();
         load.ui(move |app| {
@@ -152,8 +147,13 @@ pub fn load(app: &App, load: &Load, client: Client, playback: &Playback) {
             }
             ctx.0.preview.lock().unwrap().segments = segments;
         });
-        if let Some(job) = job {
-            images::load_one(&load, &client, job).await;
+        if let Some(image) = image
+            && let Some(picture) = load.ctx.0.images.load(&client, &image, IMAGE_WIDTH).await
+        {
+            load.ui(move |app| {
+                app.global::<PlayerState>()
+                    .set_next_episode_image(picture.into_image());
+            });
         }
     });
 }

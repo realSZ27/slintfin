@@ -1,4 +1,4 @@
-import { AppState, Card } from "../globals/app-state.slint";
+import { AppState, Card, CardList, CardRow } from "../globals/app-state.slint";
 import { CardSize, CardView } from "card-view.slint";
 
 export component Heading inherits Text {
@@ -13,8 +13,24 @@ export component CardStrip inherits Rectangle {
     in property <[Card]> cards;
     in property <bool> wide;
     in property <bool> clickable: true;
+    in property <CardList> list;
+    in property <int> list-row;   // if the page has several of this kind
 
     property <length> step: CardSize.width(root.wide) + CardSize.gap;
+
+    // Images load a little before they scroll in.
+    property <bool> near: root.absolute-position.y < AppState.window-height + 200px
+        && root.absolute-position.y + root.height > -200px;
+    property <int> start: root.near ? max(0, floor(-view.content-x / root.step) - 1) : 0;
+    property <int> end: root.near ? ceil((view.width - view.content-x) / root.step) + 1 : 0;
+
+    function report() {
+        AppState.cards-visible(root.list, root.list-row, root.start, root.end);
+    }
+
+    init => { root.report(); }
+    changed start => { root.report(); }
+    changed end => { root.report(); }
 
     height: 34px + CardSize.height(root.wide);
 
@@ -24,7 +40,7 @@ export component CardStrip inherits Rectangle {
         text: root.title;
     }
 
-    Flickable {
+    view := Flickable {
         y: 34px;
         height: CardSize.height(root.wide);
         content-width: root.cards.length * root.step;
@@ -44,10 +60,24 @@ export component CardStrip inherits Rectangle {
 export component CardGrid inherits Rectangle {
     in property <[Card]> cards;
     in property <bool> wide;
+    in property <CardList> list;
 
     property <length> step-x: CardSize.width(root.wide) + CardSize.gap;
     property <length> step-y: CardSize.height(root.wide) + CardSize.gap;
     property <int> columns: max(1, floor((root.width + CardSize.gap) / root.step-x));
+
+    // One extra row on both sides, so images are there before they scroll in.
+    property <length> top: root.absolute-position.y;
+    property <int> start: max(0, floor(-root.top / root.step-y) - 1) * root.columns;
+    property <int> end: max(0, ceil((AppState.window-height - root.top) / root.step-y) + 1) * root.columns;
+
+    function report() {
+        AppState.cards-visible(root.list, 0, root.start, root.end);
+    }
+
+    init => { root.report(); }
+    changed start => { root.report(); }
+    changed end => { root.report(); }
 
     height: ceil(root.cards.length / root.columns) * root.step-y;
 
@@ -88,5 +118,24 @@ export component WindowedCardGrid inherits Rectangle {
         y: floor(card.position / root.columns) * root.step-y;
         card: card;
         clicked => { AppState.open(card.id); }
+    }
+}
+
+// All cards of the home or search page.
+export component CardRows inherits VerticalLayout {
+    in property <CardList> list;
+    in property <[CardRow]> rows;
+
+    padding-left: 16px;
+    padding-right: 16px;
+    spacing: 16px;
+    alignment: start;
+
+    for row[i] in root.rows: CardStrip {
+        list: root.list;
+        list-row: i;
+        title: row.title;
+        wide: row.wide;
+        cards: row.cards;
     }
 }

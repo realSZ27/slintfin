@@ -5,7 +5,7 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use super::{Ctx, Load, tracks};
 use crate::jellyfin::{Client, Result};
 use crate::settings::{Credits, QUALITIES, RememberTracks, Renderer, Settings};
-use crate::{App, AppState, Page, SettingsState, mpv, storage, units};
+use crate::{App, Page, SettingsState, mpv, storage, units};
 
 /// In the order of the lists in `ui/pages/settings.slint`.
 const CREDITS: [Credits; 3] = [Credits::Both, Credits::NextEpisode, Credits::Skip];
@@ -105,14 +105,18 @@ fn index<T: PartialEq>(choices: &[T], value: &T) -> i32 {
     position.map_or(-1, |position| position as i32)
 }
 
+pub fn show_page(app: &App, ctx: &Ctx) -> bool {
+    let remembered = tracks::groups(ctx) as i32;
+    app.global::<SettingsState>().set_remembered(remembered);
+    ctx.set_page(Page::Settings);
+    true
+}
+
 pub async fn load(load: Load, client: Client) -> Result<()> {
     let can_transcode = client.user().await?.can_transcode;
-    let ctx = load.ctx.clone();
     load.ui(move |app| {
-        let state = app.global::<SettingsState>();
-        state.set_can_transcode(can_transcode);
-        state.set_remembered(tracks::groups(&ctx) as i32);
-        app.global::<AppState>().set_page(Page::Settings);
+        app.global::<SettingsState>()
+            .set_can_transcode(can_transcode);
     });
     Ok(())
 }

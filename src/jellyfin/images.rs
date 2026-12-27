@@ -1,13 +1,14 @@
 //! Posters, backdrops and logos.
 
 use jellyfin_api::apis::urlencode;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{Client, Error, ImageType, Result};
 
 /// Points at an image that exists on the server. The tag changes whenever the
 /// image does, so an `ImageRef` plus width works as a cache key.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ImageRef {
     pub item_id: Uuid,
     pub kind: ImageType,

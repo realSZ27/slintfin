@@ -1,6 +1,7 @@
 import { ScrollView } from "std-widgets.slint";
-import { HomeState, ProfileState } from "../globals/app-state.slint";
-import { CardStrip } from "../components/card-list.slint";
+import { AppState, CardList, HomeState, ProfileState } from "../globals/app-state.slint";
+import { CardRows } from "../components/card-list.slint";
+import { IconButton, Icons } from "../components/icon-button.slint";
 import { UserMenu } from "../components/user-menu.slint";
 
 export component HomePage inherits Rectangle {
@@ -19,25 +20,24 @@ export component HomePage inherits Rectangle {
                 overflow: elide;
             }
 
+            IconButton {
+                icon: Icons.search;
+                label: "Search";
+                clicked => { AppState.open-search(); }
+            }
+
             UserMenu { }
         }
 
         ScrollView {
             content-width: self.visible-width;
             content-height: column.preferred-height;
+            content-y <=> HomeState.scroll;
 
-            column := VerticalLayout {
+            column := CardRows {
                 width: parent.visible-width;
-                padding-left: 16px;
-                padding-right: 16px;
-                spacing: 16px;
-                alignment: start;
-
-                for row in HomeState.rows: CardStrip {
-                    title: row.title;
-                    wide: row.wide;
-                    cards: row.cards;
-                }
+                list: CardList.home;
+                rows: HomeState.rows;
             }
         }
     }

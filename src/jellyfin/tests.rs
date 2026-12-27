@@ -166,10 +166,13 @@ async fn demo_server() {
     assert!(with_letter(Letter::Other).await.total < page.total);
     assert!(page.items.len() <= 2);
     assert!(page.items.iter().all(|item| item.kind == ItemKind::Movie));
-    let movie = client.media_page(page.items[0].id).await.unwrap();
+    let movie = client.media_page(page.items[0].id, None).await.unwrap();
     println!("{} with {} cast", movie.item.name, movie.cast.len());
     let poster = movie.item.poster.as_ref().unwrap();
     assert!(!client.image(poster, 200).await.unwrap().is_empty());
+
+    let found = client.search(&movie.item.name, &[ItemKind::Movie], 5).await;
+    assert!(found.unwrap().iter().any(|item| item.id == movie.item.id));
 
     let source = &movie.details.sources[0];
     println!("{}, {:?}", source.streams[0].title, movie.details.directors);
@@ -183,7 +186,8 @@ async fn demo_server() {
 
     let shows = find(CollectionType::Tvshows);
     let page = client.items(shows, &query).await.unwrap();
-    let series = client.media_page(page.items[0].id).await.unwrap();
+    let series = &page.items[0];
+    let series = client.media_page(series.id, Some(series)).await.unwrap();
     let Children::Seasons { seasons, next_up } = series.children else {
         panic!("no seasons");
     };
@@ -193,11 +197,11 @@ async fn demo_server() {
         seasons.len(),
         next_up.map(|e| e.full_title())
     );
-    let season = client.media_page(seasons[0].id).await.unwrap();
+    let season = client.media_page(seasons[0].id, None).await.unwrap();
     let Children::Episodes(episodes) = season.children else {
         panic!("no episodes");
     };
-    let episode = client.media_page(episodes[0].id).await.unwrap().item;
+    let episode = client.media_page(episodes[0].id, None).await.unwrap().item;
     println!("{}", episode.full_title());
     let next = client.next_episode(&episode).await.unwrap();
     assert_eq!(next.map(|e| e.id), episodes.get(1).map(|e| e.id));

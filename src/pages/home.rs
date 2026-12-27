@@ -1,48 +1,87 @@
-use slint::{ComponentHandle, Model, ModelRc, VecModel};
+use serde::{Deserialize, Serialize};
+use slint::ComponentHandle;
+use uuid::Uuid;
 
-use super::{Load, cards, images, profile};
-use crate::jellyfin::{Client, CollectionType, Item, Result};
-use crate::{App, AppState, CardRow, HomeState, Page};
+use super::{
+    Ctx, Load,
+    lists::{self, Row},
+    profile,
+};
+use crate::jellyfin::{Client, CollectionType, Result};
+use crate::{App, CardList, HomeState, Page, storage};
 
 const ROW_LENGTH: i32 = 20;
 
-struct Row {
-    title: String,
-    wide: bool,
-    items: Vec<Item>,
+/// What the page last showed. Also saved, so that the next start has something to
+/// show right away.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Home {
+    user: Uuid,
+    rows: Vec<Row>,
 }
 
-pub fn release(app: &App) {
-    app.global::<HomeState>().set_rows(ModelRc::default());
+/// Call after signing in.
+pub fn restore(ctx: &Ctx, client: &Client) {
+    let home = storage::load::<Home>(storage::HOME);
+    let user = client.session().user_id;
+    *ctx.0.home.lock().unwrap() = home.filter(|home| home.user == user);
+}
+
+pub fn forget(ctx: &Ctx) {
+    *ctx.0.home.lock().unwrap() = None;
+    storage::delete(storage::HOME);
+}
+
+pub fn release(app: &App, ctx: &Ctx) {
+    lists::release(app, ctx, &[CardList::Home]);
+}
+
+/// Shows what is known already. Returns false if that's nothing.
+pub fn show(app: &App, ctx: &Ctx) -> bool {
+    let home = ctx.0.home.lock().unwrap();
+    let Some(home) = &*home else { return false };
+    lists::show_rows(app, ctx, CardList::Home, &home.rows);
+    ctx.set_page(Page::Home);
+    true
+}
+
+pub fn scroll_to_top(app: &App) {
+    app.global::<HomeState>().set_scroll(0.0);
 }
 
 pub async fn load(load: Load, client: Client) -> Result<()> {
-    // Libraries opened from here start without the last one's search.
-    load.ctx.0.library.lock().unwrap().close();
-
-    let (libraries, watching, mut next_up) = tokio::try_join!(
-        client.libraries(),
+    let latest = async {
+        let libraries = client.libraries().await?;
+        let tasks: Vec<_> = libraries
+            .iter()
+            .filter(|library| {
+                matches!(
+                    library.collection_type,
+                    Some(CollectionType::Movies | CollectionType::Tvshows)
+                )
+            })
+            .map(|library| {
+                let (client, id) = (client.clone(), library.id);
+                let title = format!("Latest in {}", library.name);
+                let items = tokio::spawn(async move { client.latest(id, ROW_LENGTH).await });
+                (title, items)
+            })
+            .collect();
+        let mut latest = Vec::new();
+        for (title, items) in tasks {
+            // The page is still useful without one of these rows.
+            let items = items.await.ok().and_then(Result::ok).unwrap_or_default();
+            latest.push((title, items));
+        }
+        Ok((libraries, latest))
+    };
+    let ((libraries, latest), watching, mut next_up) = tokio::try_join!(
+        latest,
         client.continue_watching(ROW_LENGTH),
         client.next_up(None, ROW_LENGTH),
     )?;
     // Started episodes are in both.
     next_up.retain(|item| watching.iter().all(|other| other.id != item.id));
-
-    let latest: Vec<_> = libraries
-        .iter()
-        .filter(|library| {
-            matches!(
-                library.collection_type,
-                Some(CollectionType::Movies | CollectionType::Tvshows)
-            )
-        })
-        .map(|library| {
-            let (client, id) = (client.clone(), library.id);
-            let title = format!("Latest in {}", library.name);
-            let items = tokio::spawn(async move { client.latest(id, ROW_LENGTH).await });
-            (title, items)
-        })
-        .collect();
 
     let row = |title: &str, items| Row {
         title: title.to_string(),
@@ -54,40 +93,27 @@ pub async fn load(load: Load, client: Client) -> Result<()> {
         row("Continue watching", watching),
         row("Next up", next_up),
     ];
-    for (title, items) in latest {
-        rows.push(Row {
-            title,
-            wide: false,
-            // The page is still useful without one of these rows.
-            items: items.await.ok().and_then(Result::ok).unwrap_or_default(),
-        });
-    }
+    rows.extend(latest.into_iter().map(|(title, items)| Row {
+        title,
+        wide: false,
+        items,
+    }));
     rows.retain(|row| !row.items.is_empty());
 
-    let jobs = rows
-        .iter()
-        .enumerate()
-        .flat_map(|(i, row)| {
-            cards::image_jobs(&row.items, row.wide, 0, move |app| {
-                let rows = app.global::<HomeState>().get_rows();
-                rows.row_data(i).map(|row| row.cards)
-            })
-        })
-        .collect();
-
+    let home = Home {
+        user: client.session().user_id,
+        rows,
+    };
+    let ctx = load.ctx.clone();
     load.ui(move |app| {
-        let rows = rows.iter().map(|row| CardRow {
-            title: row.title.as_str().into(),
-            wide: row.wide,
-            cards: cards::model(&row.items),
-        });
-        app.global::<HomeState>()
-            .set_rows(ModelRc::new(VecModel::from_iter(rows)));
-        app.global::<AppState>().set_page(Page::Home);
+        let old = ctx.0.home.lock().unwrap().replace(home.clone());
+        show(app, &ctx);
+        if old.as_ref() != Some(&home) {
+            ctx.rt()
+                .spawn_blocking(move || storage::save(storage::HOME, &home));
+        }
     });
-    tokio::join!(
-        images::load_all(&load, &client, jobs),
-        profile::load_picture(&load, &client),
-    );
+    // The player needs to know the user, so this is one request less later.
+    let _ = tokio::join!(profile::load_picture(&load, &client), client.user());
     Ok(())
 }

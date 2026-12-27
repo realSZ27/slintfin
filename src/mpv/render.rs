@@ -1,22 +1,62 @@
 //! Draws mpv's video into a texture that Slint shows as an image.
+//!
+//! What mpv needs for that takes over 100 MB, so it only exists while the player
+//! page is showing. mpv can't start a video without it, so [`play`] waits for it.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::{
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
 
 use libmpv2::Mpv;
 use slint::ComponentHandle;
 
 use super::{
+    PlayRequest,
     context::{GetProcAddress, RenderContext},
     gl,
 };
 use crate::settings::Renderer;
-use crate::{App, AppState, Page, PlayerState};
+use crate::{App, AppState, Page, PlayerState, memory};
+
+/// How long the drawing stays after leaving the player. mpv is still busy stopping
+/// the video then; without the drawing, it would leave a lot of memory behind.
+const LINGER: Duration = Duration::from_secs(1);
 
 /// Whether to use `Renderer::GpuNext`.
 static GPU_NEXT: AtomicBool = AtomicBool::new(false);
 
-/// Applies the next time that the window is drawn. Don't change it while something
-/// is playing, that would end the video.
+/// The connection between [`play`] and the drawing.
+static PLAYER: Mutex<Player> = Mutex::new(Player {
+    can_draw: false,
+    request: None,
+});
+
+struct Player {
+    can_draw: bool,
+    /// What to play once it can.
+    request: Option<PlayRequest>,
+}
+
+/// Starts playing `request`, replacing whatever is playing. The player page has to
+/// be showing.
+pub fn play(mpv: &Mpv, request: PlayRequest) -> libmpv2::Result<()> {
+    let mut player = PLAYER.lock().unwrap();
+    if player.can_draw {
+        return super::load(mpv, &request);
+    }
+    player.request = Some(request);
+    Ok(())
+}
+
+pub(super) fn forget_request() {
+    PLAYER.lock().unwrap().request = None;
+}
+
+/// Applies the next time that the player page opens.
 pub fn set_renderer(renderer: Renderer) {
     GPU_NEXT.store(renderer == Renderer::GpuNext, Ordering::Relaxed);
 }
@@ -35,24 +75,65 @@ pub fn install_renderer(
 ) -> Result<(), slint::SetRenderingNotifierError> {
     let app_weak = app.as_weak();
     let mut drawing: Option<Drawing> = None;
+    // When the player page closed, until the drawing is freed.
+    let mut left: Option<Instant> = None;
 
     app.window()
         .set_rendering_notifier(move |state, graphics_api| match state {
-            slint::RenderingState::RenderingSetup => {
-                drawing = create(mpv, graphics_api, &app_weak);
-            }
             slint::RenderingState::BeforeRendering => {
-                if let Some(old) = &drawing
-                    && old.renderer != wanted_renderer()
-                {
-                    // mpv only allows one at a time.
-                    drop(drawing.take());
-                    drawing = create(mpv, graphics_api, &app_weak);
-                }
-                if let (Some(drawing), Some(app)) = (drawing.as_mut(), app_weak.upgrade()) {
-                    if app.global::<AppState>().get_page() != Page::Player {
+                let Some(app) = app_weak.upgrade() else {
+                    return;
+                };
+                if app.global::<AppState>().get_page() != Page::Player {
+                    if !PLAYER.lock().unwrap().can_draw {
                         return;
                     }
+                    match left {
+                        None => {
+                            left = Some(Instant::now());
+                            let app = app_weak.clone();
+                            slint::Timer::single_shot(LINGER, move || {
+                                if let Some(app) = app.upgrade() {
+                                    app.window().request_redraw();
+                                }
+                            });
+                        }
+                        Some(time) if time.elapsed() >= LINGER => {
+                            left = None;
+                            PLAYER.lock().unwrap().can_draw = false;
+                            drop(drawing.take());
+                            memory::free_soon(&app);
+                        }
+                        Some(_) => {}
+                    }
+                    return;
+                }
+                if left.take().is_some()
+                    && let Some(old) = &mut drawing
+                {
+                    // Opened again already.
+                    old.is_shown = false;
+                    if old.renderer != wanted_renderer() {
+                        // mpv only allows one at a time.
+                        PLAYER.lock().unwrap().can_draw = false;
+                        drop(drawing.take());
+                    }
+                }
+                if !PLAYER.lock().unwrap().can_draw {
+                    drawing = create(mpv, graphics_api, &app_weak);
+                    // Without a drawing there is at least sound.
+                    let mut player = PLAYER.lock().unwrap();
+                    player.can_draw = true;
+                    if let Some(request) = player.request.take()
+                        && let Err(e) = super::load(mpv, &request)
+                    {
+                        let _ = app_weak.upgrade_in_event_loop(move |app| {
+                            app.global::<PlayerState>()
+                                .invoke_ended(e.to_string().into());
+                        });
+                    }
+                }
+                if let Some(drawing) = &mut drawing {
                     // The player page fills the window.
                     let size = app.window().size();
                     let mb_texture = drawing.render(size.width, size.height);
@@ -66,9 +147,14 @@ pub fn install_renderer(
                 // GL context is still current here: the mpv render
                 // context, FBO and texture are freed correctly.
                 drop(drawing.take());
+                PLAYER.lock().unwrap().can_draw = false;
             }
             _ => {}
         })
+}
+
+fn redraw_soon(app: &slint::Weak<App>) {
+    let _ = app.upgrade_in_event_loop(|app| app.window().request_redraw());
 }
 
 fn create(
@@ -83,9 +169,7 @@ fn create(
     let context = unsafe { glow::Context::from_loader_function_cstr(|s| get_proc_address(s)) };
     let app = app.clone();
     // Called once right away, which triggers the first redraw.
-    let on_update = move || {
-        let _ = app.upgrade_in_event_loop(|app| app.window().request_redraw());
-    };
+    let on_update = move || redraw_soon(&app);
     Drawing::new(mpv, wanted_renderer(), context, get_proc_address, on_update)
         .inspect_err(|e| log!("failed to create mpv render context: {e}"))
         .ok()
@@ -93,6 +177,8 @@ fn create(
 
 struct Drawing {
     renderer: Renderer,
+    /// Whether Slint has the texture.
+    is_shown: bool,
     // Field order matters: fields drop in declaration order, so the mpv render
     // context goes first, then the GL texture/FBO, then the glow context.
     mpv_gl: RenderContext,
@@ -115,6 +201,7 @@ impl Drawing {
         let mpv_gl = RenderContext::new(mpv, renderer, get_proc_address, on_update)?;
         Ok(Self {
             renderer,
+            is_shown: false,
             mpv_gl,
             texture,
             gl,
@@ -140,7 +227,7 @@ impl Drawing {
 
             // Often only the controls have changed.
             let has_frame = self.mpv_gl.has_frame();
-            if !recreated && !has_frame {
+            if !recreated && !has_frame && self.is_shown {
                 return None;
             }
 
@@ -157,7 +244,8 @@ impl Drawing {
             recreated
         };
 
-        if recreated {
+        if recreated || !self.is_shown {
+            self.is_shown = true;
             let texture = unsafe {
                 slint::BorrowedOpenGLTextureBuilder::new_gl_2d_rgba_texture(
                     self.texture.texture.0,

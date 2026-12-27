@@ -2,18 +2,12 @@
 
 use std::time::Duration;
 
-use slint::{Model, ModelRc, VecModel};
-
-use super::images::Job;
 use crate::jellyfin::{ImageRef, Item, ItemKind};
-use crate::{App, Card, CardPlay};
+use crate::{Card, CardPlay};
 
-/// Twice the size in `ui/components/card-view.slint`, for high-DPI screens.
-pub const POSTER_WIDTH: u32 = 300;
-const WIDE_WIDTH: u32 = 480;
-
-pub fn model(items: &[Item]) -> ModelRc<Card> {
-    ModelRc::new(VecModel::from_iter(items.iter().map(card)))
+/// Same as `CardSize` in `ui/components/card-view.slint`.
+pub fn width(wide: bool) -> f32 {
+    if wide { 240.0 } else { 150.0 }
 }
 
 pub fn card(item: &Item) -> Card {
@@ -61,49 +55,15 @@ pub fn card(item: &Item) -> Card {
     }
 }
 
-/// Image downloads for `items`, whose cards start at row `offset` of the model
-/// that `model` returns.
-pub fn image_jobs(
-    items: &[Item],
-    wide: bool,
-    offset: usize,
-    model: impl Fn(&App) -> Option<ModelRc<Card>> + Clone + Send + 'static,
-) -> Vec<Job> {
+/// What the cards of `items` show.
+pub fn images(items: &[Item], wide: bool) -> Vec<Option<ImageRef>> {
     let images = items.iter().map(|item| match item.kind {
         ItemKind::Movie | ItemKind::Series if wide => {
             item.backdrop.clone().or_else(|| item.poster.clone())
         }
         _ => item.poster.clone(),
     });
-    let width = if wide { WIDE_WIDTH } else { POSTER_WIDTH };
-    jobs(images, width, offset, model)
-}
-
-pub fn jobs(
-    images: impl Iterator<Item = Option<ImageRef>>,
-    width: u32,
-    offset: usize,
-    model: impl Fn(&App) -> Option<ModelRc<Card>> + Clone + Send + 'static,
-) -> Vec<Job> {
-    let images = images.enumerate();
-    images
-        .filter_map(|(i, image)| {
-            let model = model.clone();
-            let row = offset + i;
-            Some(Job {
-                image: image?,
-                width,
-                show: Box::new(move |app, image| {
-                    if let Some(model) = model(app)
-                        && let Some(mut card) = model.row_data(row)
-                    {
-                        card.poster = image;
-                        model.set_row_data(row, card);
-                    }
-                }),
-            })
-        })
-        .collect()
+    images.collect()
 }
 
 pub fn is_video(kind: ItemKind) -> bool {

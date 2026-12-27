@@ -8,6 +8,7 @@ export enum Page {
     error,
     settings,
     profile,
+    search,
 }
 
 // What the play button on a card starts.
@@ -30,6 +31,16 @@ export struct Card {
     unplayed: int,     // number of episodes left, for a series or season
     play: CardPlay,
     position: int,     // place in the grid; only used by LibraryState.cards
+}
+
+// The lists that only have images for the cards on the screen.
+export enum CardList {
+    home,
+    search,
+    children,
+    more-episodes,
+    similar,
+    cast,
 }
 
 export struct CardRow {
@@ -57,13 +68,20 @@ export struct MediaInfo {
 export global AppState {
     in property <Page> page: Page.loading;
     in property <string> error;
+    in property <bool> loading;   // the next page, while the old one still shows
+    in-out property <length> window-height;
 
     callback open(string);         // item id
+    callback hovered(string);      // the mouse is on a card with this item id
+    // The cards of a list that are on the screen, from one position up to another.
+    // The second argument is the row, for pages with several of the same kind.
+    callback cards-visible(CardList, int, int, int);
     callback play(string, bool);   // item id, start from the beginning
     callback play-next(string);    // series or season id
     callback back();
     callback home();
     callback retry();
+    callback open-search();
     callback open-settings();
     callback open-profile();
     callback log-out();
@@ -103,6 +121,15 @@ export global SettingsState {
 
 export global HomeState {
     in property <[CardRow]> rows;
+    in-out property <length> scroll;
+}
+
+export global SearchState {
+    in-out property <string> text;
+    in property <[CardRow]> rows;
+    in property <bool> nothing-found;
+    in-out property <length> scroll;
+    callback edited(string);
 }
 
 export global LibraryState {
@@ -122,6 +149,8 @@ export global LibraryState {
 }
 
 export global DetailsState {
+    in property <[string]> current;      // the item id, or nothing
+    in-out property <length> scroll;
     in property <[Link]> parents;       // series and season
     in property <string> title;
     in property <string> original-title;
@@ -132,7 +161,8 @@ export global DetailsState {
     in property <string> overview;
     in property <[Fact]> info;          // genres, directors, ...
     in property <[Link]> links;         // to other websites
-    in property <image> poster;
+    in property <float> poster-ratio;   // height / width, or 0 if there is none
+    in property <image> poster;         // empty while it loads
     in property <image> backdrop;
 
     in property <string> play-id;       // empty when there is nothing to play
