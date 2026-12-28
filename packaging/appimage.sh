@@ -32,10 +32,13 @@ export APPIMAGE_EXTRACT_AND_RUN=1
 # The strip that comes with linuxdeploy breaks on newer libraries.
 export NO_STRIP=1
 export LDAI_OUTPUT=Slintfin-x86_64.AppImage
+# Where apps like Gear Lever and AppImageUpdate find new versions: this file of the
+# latest release on GitHub. It is made along with the AppImage, by zsyncmake.
+export LDAI_UPDATE_INFORMATION="gh-releases-zsync|realSZ27|slintfin|latest|$LDAI_OUTPUT.zsync"
 cp target/release/Slintfin "$build/slintfin"
 "$tool" --appdir "$app" \
     --executable "$build/slintfin" \
     --desktop-file packaging/slintfin.desktop \
     --icon-file packaging/slintfin.svg \
     --output appimage
-mv Slintfin-x86_64.AppImage target/
+mv "$LDAI_OUTPUT" "$LDAI_OUTPUT.zsync" target/

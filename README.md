@@ -25,7 +25,7 @@ To run it, `libmpv-2.dll` has to be next to the `.exe` or in the `PATH`.
 Install Rust and the development packages of libmpv (2.0 or newer), fontconfig and
 OpenSSL. On Ubuntu 24.04 or Debian 12, or newer:
 ```sh
-sudo apt install build-essential pkg-config libmpv-dev libfontconfig-dev libssl-dev
+sudo apt install build-essential pkg-config libmpv-dev libfontconfig-dev libssl-dev zsync
 cargo build --release
 ```
 `sh packaging/appimage.sh` then makes an AppImage of it in `target/`.
