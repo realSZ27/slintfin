@@ -1,4 +1,4 @@
-import { ComboBox, ScrollView } from "std-widgets.slint";
+import { ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
 import { AppState, SettingsState } from "../globals/app-state.slint";
 import { Heading } from "../components/card-list.slint";
 import { ActionButton } from "../components/icon-button.slint";
@@ -52,6 +52,14 @@ component Choice inherits ComboBox {
 }
 
 export component SettingsPage inherits Rectangle {
+    property <string> seerr-password;
+
+    function connect-seerr() {
+        if (!SettingsState.seerr-connecting && SettingsState.seerr-address != "") {
+            SettingsState.connect-seerr(SettingsState.seerr-address, root.seerr-password);
+        }
+    }
+
     VerticalLayout {
         PageHeader { title: "Settings"; }
 
@@ -155,6 +163,57 @@ export component SettingsPage inherits Rectangle {
                         model: ["gpu (default)", "gpu-next"];
                         current-index <=> SettingsState.renderer-index;
                     }
+                }
+
+                Heading { text: "Requests"; }
+
+                Setting {
+                    name: "Seerr";
+                    description: SettingsState.seerr-connected ? "Connected to \{SettingsState.seerr-address} as \{SettingsState.seerr-user}. The search also shows what you can request." : "The address of your Seerr server. The search then also shows what isn't in your library, so that you can request it. You are signed in with your Jellyfin account.";
+
+                    if SettingsState.seerr-connected: ActionButton {
+                        text: "Disconnect";
+                        clicked => { SettingsState.disconnect-seerr(); }
+                    }
+
+                    if !SettingsState.seerr-connected: HorizontalLayout {
+                        spacing: 8px;
+
+                        LineEdit {
+                            width: 230px;
+                            accessible-label: "Address of the Seerr server";
+                            placeholder-text: "seerr.example.com";
+                            enabled: !SettingsState.seerr-connecting;
+                            text <=> SettingsState.seerr-address;
+                            accepted => { root.connect-seerr(); }
+                        }
+
+                        ActionButton {
+                            text: SettingsState.seerr-connecting ? "Connecting…" : "Connect";
+                            enabled: !SettingsState.seerr-connecting && SettingsState.seerr-address != "";
+                            clicked => { root.connect-seerr(); }
+                        }
+                    }
+                }
+
+                if !SettingsState.seerr-connected && SettingsState.seerr-needs-password: Setting {
+                    name: "Jellyfin password";
+                    description: "This server can't sign you in without it, because Quick Connect is not available. The password is sent to Seerr, and not saved.";
+
+                    LineEdit {
+                        width: 230px;
+                        accessible-label: "Jellyfin password";
+                        input-type: InputType.password;
+                        enabled: !SettingsState.seerr-connecting;
+                        text <=> root.seerr-password;
+                        accepted => { root.connect-seerr(); }
+                    }
+                }
+
+                if SettingsState.seerr-error != "": Text {
+                    text: SettingsState.seerr-error;
+                    color: #e5484d;
+                    wrap: word-wrap;
                 }
 
                 Heading { text: "Troubleshooting"; }

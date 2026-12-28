@@ -3,7 +3,7 @@
 use slint::ComponentHandle;
 
 use crate::jellyfin::{Client, Device, Result, Server};
-use crate::pages::{Ctx, Route, home, profile};
+use crate::pages::{Ctx, Route, home, profile, request};
 use crate::{App, AppState, LoginState, Page, storage};
 
 /// Shows the home page if there is a saved session, or else the login page.
@@ -79,6 +79,7 @@ pub fn leave(ctx: &Ctx, message: &str) -> Option<Client> {
         app.global::<LoginState>().set_error(message.into());
     }
     let client = ctx.set_client(None);
+    request::forget(ctx);
     ctx.close_all();
     ctx.set_page(Page::Login);
     client

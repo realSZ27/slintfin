@@ -42,9 +42,11 @@ pub mod preview;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use auth::candidate_urls;
 pub use auth::{QuickConnect, Server};
 pub use client::{Client, Device, Session};
 pub use details::{Details, Link, MediaSource, Stream, StreamKind};
+pub(crate) use error::cause;
 pub use error::{Error, Result};
 pub use images::ImageRef;
 pub use library::{ItemQuery, Letter, Page};

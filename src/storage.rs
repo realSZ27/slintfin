@@ -16,6 +16,8 @@ const SESSION: &str = "session.json";
 pub const SETTINGS: &str = "settings.json";
 /// The audio and subtitles picked for each show.
 pub const TRACKS: &str = "tracks.json";
+/// The login of Seerr.
+pub const SEERR: &str = "seerr.json";
 /// What the home page last showed.
 pub const HOME: &str = "home.json";
 
@@ -60,7 +62,7 @@ fn write<T: Serialize>(name: &str, value: &T) -> io::Result<()> {
     }
     let mut options = fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
-    // The session holds the access token. Folders on Windows and macOS are
+    // The sessions hold access tokens. Folders on Windows and macOS are
     // already private to the user; on Linux the file has to be.
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);

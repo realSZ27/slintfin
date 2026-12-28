@@ -1,0 +1,94 @@
+import { RequestSeason, RequestState } from "../globals/app-state.slint";
+import { Icon, Icons } from "icon-button.slint";
+
+// A season of a show from Seerr, with a checkbox if it can be requested.
+export component SeasonRow inherits Rectangle {
+    in property <RequestSeason> season;
+
+    property <bool> enabled: root.season.can-select && !RequestState.busy;
+
+    function toggle() {
+        if (root.enabled) {
+            RequestState.select(root.season.number, !root.season.selected);
+        }
+    }
+
+    height: 48px;
+    border-radius: 6px;
+    background: touch.has-hover && root.enabled ? #ffffff20 : #ffffff0c;
+    border-width: keys.has-focus ? 2px : 0px;
+    border-color: #7c5cff;
+
+    accessible-role: checkbox;
+    accessible-label: root.season.name;
+    accessible-description: root.season.status;
+    accessible-checkable: root.season.can-select;
+    accessible-checked: root.season.selected;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.toggle(); }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 12px;
+
+        if root.season.can-select: VerticalLayout {
+            alignment: center;
+
+            Rectangle {
+                width: 20px;
+                height: 20px;
+                border-radius: 4px;
+                border-width: root.season.selected ? 0px : 2px;
+                border-color: #a0a0b0;
+                background: root.season.selected ? #7c5cff : transparent;
+
+                if root.season.selected: Icon {
+                    size: 16px;
+                    commands: Icons.check;
+                }
+            }
+        }
+
+        Text {
+            horizontal-stretch: 0;
+            text: root.season.name;
+            color: white;
+            font-weight: 600;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.season.details;
+            color: #a0a0b0;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        Text {
+            text: root.season.status;
+            color: #c0c0d0;
+            vertical-alignment: center;
+        }
+    }
+
+    keys := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == Key.Space) {
+                root.toggle();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.toggle(); }
+    }
+}

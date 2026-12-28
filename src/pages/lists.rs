@@ -11,8 +11,11 @@ use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use tokio::task::AbortHandle;
 use uuid::Uuid;
 
-use super::{Ctx, cards, images};
-use crate::jellyfin::{ImageRef, Item, ItemKind};
+use super::{
+    Ctx, cards,
+    images::{self, Source},
+};
+use crate::jellyfin::{Item, ItemKind};
 use crate::{App, AppState, Card, CardList, CardRow, DetailsState, HomeState, SearchState, memory};
 
 /// Some pages have several lists of the same kind, below each other.
@@ -23,9 +26,9 @@ pub struct Lists(Vec<(Key, List)>);
 
 #[derive(Default)]
 struct List {
-    /// Empty for people.
+    /// Empty for people, and for what isn't in the library.
     items: Vec<Item>,
-    images: Vec<Option<ImageRef>>,
+    images: Vec<Option<Source>>,
     wide: bool,
     /// What the UI is showing.
     range: Range<usize>,
@@ -141,7 +144,7 @@ pub fn set(
     ctx: &Ctx,
     key: Key,
     mut cards: Vec<Card>,
-    images: Vec<Option<ImageRef>>,
+    images: Vec<Option<Source>>,
     wide: bool,
 ) {
     let old = model(app, key);
@@ -162,6 +165,7 @@ pub fn set(
         }
     }
     list.images = images;
+    list.items.clear();
     list.wide = wide;
     drop(lists);
 
@@ -192,7 +196,7 @@ pub fn release(app: &App, ctx: &Ctx, kinds: &[CardList]) {
 }
 
 /// The image, if one of the cards has it. May be smaller than wanted.
-pub fn loaded_image(app: &App, ctx: &Ctx, image: &ImageRef) -> Option<slint::Image> {
+pub fn loaded_image(app: &App, ctx: &Ctx, image: &Source) -> Option<slint::Image> {
     let lists = ctx.0.lists.lock().unwrap();
     lists.0.iter().find_map(|(key, list)| {
         let images = list.images.iter();
@@ -254,7 +258,7 @@ fn show_image(
     ctx: &Ctx,
     key: Key,
     row: usize,
-    image: &ImageRef,
+    image: &Source,
     picture: images::Picture,
 ) {
     let mut lists = ctx.0.lists.lock().unwrap();
@@ -286,6 +290,7 @@ fn model(app: &App, (list, row): Key) -> ModelRc<Card> {
             let row = rows_model(app, list).row_data(row);
             row.map(|row| row.cards).unwrap_or_default()
         }
+        CardList::Requests => app.global::<SearchState>().get_requests(),
         CardList::Children => details.get_children(),
         CardList::MoreEpisodes => details.get_more_episodes(),
         CardList::Similar => details.get_similar(),
@@ -302,6 +307,7 @@ fn set_model(app: &App, (list, row): Key, cards: ModelRc<Card>) {
                 rows.set_row_data(row, CardRow { cards, ..data });
             }
         }
+        CardList::Requests => app.global::<SearchState>().set_requests(cards),
         CardList::Children => details.set_children(cards),
         CardList::MoreEpisodes => details.set_more_episodes(cards),
         CardList::Similar => details.set_similar(cards),

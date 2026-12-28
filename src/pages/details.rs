@@ -10,7 +10,7 @@ use chrono::{Datelike, NaiveDate};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use uuid::Uuid;
 
-use super::{Ctx, Load, cards, images, lists, load_item, tracks};
+use super::{Ctx, Load, cards, images, images::Source, lists, load_item, request, tracks};
 use crate::jellyfin::{
     Children, Client, Details, ImageRef, Item, ItemKind, MediaPage, MediaSource, Person, Result,
     Stream, StreamKind, Tracks,
@@ -18,9 +18,9 @@ use crate::jellyfin::{
 use crate::{App, Card, CardList, DetailsState, Fact, Link, MediaInfo, Page, locale, units};
 
 /// Same as in `ui/pages/details.slint`.
-const POSTER_WIDTH: f32 = 180.0;
+pub const POSTER_WIDTH: f32 = 180.0;
 /// It's behind a dark gradient, so it doesn't have to be sharp.
-const BACKDROP_WIDTH: f32 = 720.0;
+pub const BACKDROP_WIDTH: f32 = 720.0;
 const MAX_CAST: usize = 30;
 /// Length of the rows with other episodes and similar titles.
 const MAX_MORE: usize = 24;
@@ -187,8 +187,15 @@ pub fn bind(app: &App, ctx: &Ctx) {
     });
 }
 
+/// Empties everything that the pages of titles from Seerr don't fill.
 pub fn release(app: &App, ctx: &Ctx) {
+    request::release(app, ctx);
     let state = app.global::<DetailsState>();
+    state.set_play_id(Default::default());
+    state.set_can_resume(false);
+    state.set_can_mark_played(false);
+    state.set_can_favorite(false);
+    state.set_media_info(ModelRc::default());
     state.set_current(ModelRc::default());
     state.set_poster(Default::default());
     state.set_backdrop(Default::default());
@@ -336,6 +343,7 @@ fn fill(app: &App, ctx: &Ctx, data: Arc<Data>, scroll: f32) {
         });
         return;
     }
+    request::release(app, ctx);
     let state = app.global::<DetailsState>();
     show_text(app, item, &data.page.details);
     show_play_button(app, item, data.target.as_ref());
@@ -356,7 +364,7 @@ fn fill(app: &App, ctx: &Ctx, data: Arc<Data>, scroll: f32) {
         state.set_poster_ratio(ratio);
         // The one on the card that was clicked will do for the moment.
         let small = item.poster.as_ref();
-        let small = small.and_then(|image| lists::loaded_image(app, ctx, image));
+        let small = small.and_then(|image| lists::loaded_image(app, ctx, &image.into()));
         state.set_poster(small.unwrap_or_default());
         show_picture(
             app,
@@ -410,7 +418,10 @@ fn fill(app: &App, ctx: &Ctx, data: Arc<Data>, scroll: f32) {
         cards::card,
     );
     let cast = &data.page.cast;
-    let photos = cast.iter().map(|person| person.photo.clone()).collect();
+    let photos = cast
+        .iter()
+        .map(|person| person.photo.as_ref().map(Source::from));
+    let photos = photos.collect();
     let people = cast.iter().map(person_card).collect();
     lists::set(app, ctx, (CardList::Cast, 0), people, photos, false);
 
@@ -518,15 +529,11 @@ fn show_text(app: &App, item: &Item, details: &Details) {
         .then_some(details.premiere)
         .flatten()
         .map(long_date);
-    let list = |one: &str, many: &str, names: &[String]| {
-        let label = if names.len() == 1 { one } else { many };
-        fact(label, (!names.is_empty()).then(|| names.join(", ")))
-    };
     let info = [
-        list("Genre", "Genres", &item.genres),
-        list("Director", "Directors", &details.directors),
-        list("Writer", "Writers", &details.writers),
-        list("Studio", "Studios", &details.studios),
+        list_fact("Genre", "Genres", &item.genres),
+        list_fact("Director", "Directors", &details.directors),
+        list_fact("Writer", "Writers", &details.writers),
+        list_fact("Studio", "Studios", &details.studios),
         fact("Released", released),
     ];
     state.set_info(model(info.into_iter().flatten()));
@@ -538,6 +545,7 @@ fn show_text(app: &App, item: &Item, details: &Details) {
     let has_played = matches!(item.kind, ItemKind::Series | ItemKind::Season);
     state.set_can_mark_played(has_played || cards::is_video(item.kind));
     state.set_played(item.user_data.played);
+    state.set_can_favorite(true);
     state.set_favorite(item.user_data.favorite);
 }
 
@@ -782,11 +790,17 @@ async fn first_episode(
     }
 }
 
-fn model<T: Clone + 'static>(items: impl IntoIterator<Item = T>) -> ModelRc<T> {
+pub fn model<T: Clone + 'static>(items: impl IntoIterator<Item = T>) -> ModelRc<T> {
     ModelRc::new(VecModel::from_iter(items))
 }
 
-fn fact(label: &str, value: Option<String>) -> Option<Fact> {
+/// Names, after a label that depends on how many there are.
+pub fn list_fact(one: &str, many: &str, names: &[String]) -> Option<Fact> {
+    let label = if names.len() == 1 { one } else { many };
+    fact(label, (!names.is_empty()).then(|| names.join(", ")))
+}
+
+pub fn fact(label: &str, value: Option<String>) -> Option<Fact> {
     Some(Fact {
         label: label.into(),
         value: value?.into(),

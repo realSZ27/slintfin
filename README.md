@@ -3,6 +3,13 @@
 A [Jellyfin](https://jellyfin.org) client for the desktop, made with Rust,
 [Slint](https://slint.dev) and [mpv](https://mpv.io).
 
+# Requests with Seerr
+Enter the address of your [Seerr](https://seerr.dev) server in the settings. The search then
+also shows movies and shows that you can request. The app signs you in with Quick Connect,
+or asks for your Jellyfin password if the server doesn't have that.
+
+Posters of those titles are loaded from TMDB directly.
+
 # Building
 
 ## Windows

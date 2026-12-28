@@ -2,7 +2,8 @@
 
 use std::time::Duration;
 
-use crate::jellyfin::{ImageRef, Item, ItemKind};
+use super::images::Source;
+use crate::jellyfin::{Item, ItemKind};
 use crate::{Card, CardPlay};
 
 /// Same as `CardSize` in `ui/components/card-view.slint`.
@@ -56,14 +57,14 @@ pub fn card(item: &Item) -> Card {
 }
 
 /// What the cards of `items` show.
-pub fn images(items: &[Item], wide: bool) -> Vec<Option<ImageRef>> {
+pub fn images(items: &[Item], wide: bool) -> Vec<Option<Source>> {
     let images = items.iter().map(|item| match item.kind {
         ItemKind::Movie | ItemKind::Series if wide => {
             item.backdrop.clone().or_else(|| item.poster.clone())
         }
         _ => item.poster.clone(),
     });
-    images.collect()
+    images.map(|image| image.map(Source::from)).collect()
 }
 
 pub fn is_video(kind: ItemKind) -> bool {

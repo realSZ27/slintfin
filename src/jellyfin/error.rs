@@ -43,7 +43,7 @@ impl std::fmt::Display for Error {
 impl std::error::Error for Error {}
 
 /// What reqwest says itself is only "error sending request".
-fn cause(error: &reqwest::Error) -> String {
+pub(crate) fn cause(error: &reqwest::Error) -> String {
     let mut cause: &dyn std::error::Error = error;
     while let Some(source) = cause.source() {
         cause = source;

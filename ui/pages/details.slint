@@ -1,8 +1,9 @@
 import { ComboBox, ScrollView } from "std-widgets.slint";
-import { AppState, CardList, DetailsState, Fact } from "../globals/app-state.slint";
+import { AppState, CardList, DetailsState, Fact, RequestState } from "../globals/app-state.slint";
 import { CardGrid, CardStrip, Heading } from "../components/card-list.slint";
 import { ActionButton, Icon, IconButton, Icons } from "../components/icon-button.slint";
 import { LinkText } from "../components/link-text.slint";
+import { SeasonRow } from "../components/season-row.slint";
 
 component FactRow inherits HorizontalLayout {
     in property <Fact> fact;
@@ -50,7 +51,8 @@ component TrackSelect inherits HorizontalLayout {
     Rectangle { horizontal-stretch: 0.001; }
 }
 
-// A movie, series, season or episode.
+// A movie, series, season or episode. Or a movie or series that is not in the library,
+// with what RequestState has instead of the play button.
 export component DetailsPage inherits Rectangle {
     property <bool> show-media-info;
 
@@ -211,7 +213,7 @@ export component DetailsPage inherits Rectangle {
                             clicked => { DetailsState.set-played(!DetailsState.played); }
                         }
 
-                        IconButton {
+                        if DetailsState.can-favorite: IconButton {
                             icon: DetailsState.favorite ? Icons.favorite : Icons.not-favorite;
                             label: DetailsState.favorite ? "Remove from favorites" : "Add to favorites";
                             icon-color: DetailsState.favorite ? #e5484d : white;
@@ -224,6 +226,40 @@ export component DetailsPage inherits Rectangle {
                             active: root.show-media-info;
                             clicked => { root.show-media-info = !root.show-media-info; }
                         }
+
+                        if RequestState.label != "": ActionButton {
+                            icon: Icons.download;
+                            text: RequestState.label;
+                            primary: true;
+                            enabled: RequestState.can-request && !RequestState.busy;
+                            clicked => { RequestState.request(); }
+                        }
+
+                        if RequestState.library-id != "": ActionButton {
+                            text: "Open in library";
+                            clicked => { AppState.open(RequestState.library-id); }
+                        }
+
+                        if RequestState.can-cancel: ActionButton {
+                            icon: Icons.close;
+                            text: "Cancel request";
+                            enabled: !RequestState.busy;
+                            clicked => { RequestState.cancel(); }
+                        }
+
+                        if RequestState.status != "": Text {
+                            height: 40px;
+                            text: RequestState.status;
+                            color: #c0c0d0;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    if RequestState.error != "": Text {
+                        text: RequestState.error;
+                        color: #e5484d;
+                        wrap: word-wrap;
                     }
 
                     if DetailsState.media-info.length > 0: VerticalLayout {
@@ -316,6 +352,21 @@ export component DetailsPage inherits Rectangle {
                                 clicked => { Platform.open-url(link.target); }
                             }
                         }
+                    }
+                }
+            }
+
+            if RequestState.seasons.length > 0: VerticalLayout {
+                spacing: 6px;
+
+                Heading { text: "Seasons"; }
+
+                for season in RequestState.seasons: HorizontalLayout {
+                    alignment: start;
+
+                    SeasonRow {
+                        width: min(760px, column.width - 32px);
+                        season: season;
                     }
                 }
             }

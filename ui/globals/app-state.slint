@@ -37,6 +37,7 @@ export struct Card {
 export enum CardList {
     home,
     search,
+    requests,
     children,
     more-episodes,
     similar,
@@ -71,7 +72,7 @@ export global AppState {
     in property <bool> loading;   // the next page, while the old one still shows
     in-out property <length> window-height;
 
-    callback open(string);         // item id
+    callback open(string);         // item id, or one from Seerr such as "movie/603"
     callback hovered(string);      // the mouse is on a card with this item id
     // The cards of a list that are on the screen, from one position up to another.
     // The second argument is the row, for pages with several of the same kind.
@@ -120,6 +121,15 @@ export global SettingsState {
     in property <bool> can-transcode;   // or else there is only one quality
     in property <int> remembered;       // number of shows with remembered tracks
     callback forget-tracks();
+
+    in-out property <string> seerr-address;
+    in property <bool> seerr-connected;
+    in property <string> seerr-user;
+    in property <bool> seerr-connecting;
+    in property <bool> seerr-needs-password;   // Quick Connect didn't work
+    in property <string> seerr-error;
+    callback connect-seerr(string, string);    // address, password if needed
+    callback disconnect-seerr();
 }
 
 export global HomeState {
@@ -131,6 +141,8 @@ export global SearchState {
     in-out property <string> text;
     in property <[CardRow]> rows;
     in property <bool> nothing-found;
+    in property <[Card]> requests;          // from Seerr
+    in property <string> requests-error;
     in-out property <length> scroll;
     callback edited(string);
 }
@@ -149,6 +161,30 @@ export global LibraryState {
     callback reload();
     // The grid now shows this part, from the first position up to `end`.
     callback show-range(int, int);
+}
+
+export struct RequestSeason {
+    number: int,
+    name: string,
+    details: string,
+    status: string,      // empty if nobody has requested it
+    can-select: bool,
+    selected: bool,
+}
+
+// What the details page has in addition for titles from Seerr.
+export global RequestState {
+    in property <string> label;        // of the button, or empty if there is nothing to request
+    in property <bool> can-request;    // or else no season is selected
+    in property <bool> busy;
+    in property <string> status;
+    in property <string> error;
+    in property <string> library-id;   // if some of it is in the library
+    in property <bool> can-cancel;
+    in property <[RequestSeason]> seasons;
+    callback request();
+    callback cancel();
+    callback select(int, bool);        // season number, selected
 }
 
 export global DetailsState {
@@ -174,6 +210,7 @@ export global DetailsState {
 
     in property <bool> can-mark-played;
     in property <bool> played;
+    in property <bool> can-favorite;
     in property <bool> favorite;
     callback set-played(bool);
     callback set-favorite(bool);

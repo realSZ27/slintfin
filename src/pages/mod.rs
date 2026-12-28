@@ -15,6 +15,7 @@ mod lists;
 mod player;
 mod preview;
 pub mod profile;
+pub mod request;
 mod search;
 mod settings;
 mod tracks;
@@ -38,7 +39,7 @@ use uuid::Uuid;
 
 use crate::jellyfin::{Client, Error, Item, Result};
 use crate::settings::Settings;
-use crate::{App, AppState, Page, PlayerState, logging, memory, session, storage};
+use crate::{App, AppState, Page, PlayerState, logging, memory, seerr, session, storage};
 
 /// How long the mouse has to be on a card to load its page.
 const HOVER_TIME: Duration = Duration::from_millis(60);
@@ -49,6 +50,8 @@ pub enum Route {
     Home,
     /// Any Jellyfin item; its kind decides between library and details page.
     Item(Uuid),
+    /// Something that can be requested with Seerr.
+    Request(seerr::Id),
     Play {
         id: Uuid,
         from_start: bool,
@@ -78,6 +81,7 @@ struct Shared {
     preview: Mutex<preview::Preview>,
     home: Mutex<Option<home::Home>>,
     search: Mutex<search::Search>,
+    requests: Mutex<request::Requests>,
     library: Mutex<library::Library>,
     lists: Mutex<lists::Lists>,
     details: Mutex<Option<details::Shown>>,
@@ -106,6 +110,7 @@ impl Ctx {
             preview: Mutex::default(),
             home: Mutex::default(),
             search: Mutex::default(),
+            requests: Mutex::default(),
             library: Mutex::default(),
             lists: Mutex::default(),
             details: Mutex::default(),
@@ -119,6 +124,7 @@ impl Ctx {
         ctx.bind(app);
         lists::bind(app, &ctx);
         search::bind(app, &ctx);
+        request::bind(app, &ctx);
         library::bind(app, &ctx);
         details::bind(app, &ctx);
         player::bind(app, &ctx);
@@ -137,6 +143,8 @@ impl Ctx {
         state.on_open(move |id| {
             if let Ok(id) = Uuid::parse_str(&id) {
                 ctx.open(Route::Item(id));
+            } else if let Ok(id) = id.parse() {
+                ctx.open(Route::Request(id));
             }
         });
         let ctx = self.clone();
@@ -255,6 +263,7 @@ impl Ctx {
     fn save_scroll(&self) {
         if let Some(app) = self.app() {
             details::save_scroll(&app, self);
+            request::save_scroll(&app, self);
         }
     }
 
@@ -361,6 +370,10 @@ impl Ctx {
                     }
                 };
                 self.run(show, move |load, client| load_item(load, client, id, known));
+            }
+            Some(Route::Request(id)) => {
+                let show = move |app: &App, ctx: &Ctx| request::show(app, ctx, id, back);
+                self.run(show, move |load, client| request::load(load, client, id));
             }
             Some(Route::Play { id, from_start }) => {
                 let known = self.known_item(id);

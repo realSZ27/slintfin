@@ -17,6 +17,8 @@ pub struct Settings {
     /// How much video mpv downloads ahead, in MiB.
     pub buffer: i32,
     pub renderer: Renderer,
+    /// Of the Seerr server, or empty.
+    pub seerr_address: String,
     /// What goes into the log file.
     pub log_level: LevelFilter,
 }
@@ -69,6 +71,7 @@ impl Default for Settings {
             max_bitrate: None,
             buffer: 64,
             renderer: Renderer::Gpu,
+            seerr_address: String::new(),
             log_level: LevelFilter::Info,
         }
     }

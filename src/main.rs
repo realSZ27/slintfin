@@ -31,6 +31,7 @@ mod logging;
 mod memory;
 mod mpv;
 mod pages;
+mod seerr;
 mod session;
 mod settings;
 mod storage;

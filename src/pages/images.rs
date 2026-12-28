@@ -13,12 +13,38 @@ use slint::{ComponentHandle, Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer};
 use tokio::sync::Semaphore;
 
 use crate::jellyfin::{Client, ImageRef};
-use crate::{App, storage};
+use crate::{App, seerr, storage};
 
 const MAX_DOWNLOADS: usize = 12;
 const MAX_DECODERS: usize = 4;
 /// What [`Images::trim`] leaves on disk, in bytes.
 const MAX_DISK: u64 = 256 * 1024 * 1024;
+
+/// Where an image is.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Source {
+    Jellyfin(ImageRef),
+    /// A path on TMDB's image server, for what isn't in the library.
+    Tmdb(String),
+}
+
+impl From<ImageRef> for Source {
+    fn from(image: ImageRef) -> Self {
+        Source::Jellyfin(image)
+    }
+}
+
+impl From<&ImageRef> for Source {
+    fn from(image: &ImageRef) -> Self {
+        Source::Jellyfin(image.clone())
+    }
+}
+
+impl From<&Source> for Source {
+    fn from(image: &Source) -> Self {
+        image.clone()
+    }
+}
 
 pub struct Images {
     downloads: Semaphore,
@@ -46,11 +72,17 @@ impl Default for Images {
 impl Images {
     /// `width` is in physical pixels, see [`pixels`]. `None` if there is no such
     /// image; that's not worth an error, the UI shows a title or an icon instead.
-    pub async fn load(&self, client: &Client, image: &ImageRef, width: u32) -> Option<Picture> {
-        let file = self.fetch(client, image, width).await?;
+    pub async fn load(
+        &self,
+        client: &Client,
+        image: impl Into<Source>,
+        width: u32,
+    ) -> Option<Picture> {
+        let image = image.into();
+        let file = self.fetch(client, &image, width).await?;
         let picture = self.decode(file).await;
         if picture.is_none()
-            && let Some(path) = self.path(image, width)
+            && let Some(path) = self.path(&image, width)
         {
             let _ = tokio::fs::remove_file(path).await;
         }
@@ -58,15 +90,24 @@ impl Images {
     }
 
     /// The file, from disk or else from the server.
-    pub async fn fetch(&self, client: &Client, image: &ImageRef, width: u32) -> Option<Vec<u8>> {
-        let path = self.path(image, width);
+    pub async fn fetch(
+        &self,
+        client: &Client,
+        image: impl Into<Source>,
+        width: u32,
+    ) -> Option<Vec<u8>> {
+        let image = image.into();
+        let path = self.path(&image, width);
         if let Some(path) = &path
             && let Ok(file) = tokio::fs::read(path).await
         {
             return Some(file);
         }
         let _slot = self.downloads.acquire().await;
-        let file = client.image(image, width).await.ok()?;
+        let file = match &image {
+            Source::Jellyfin(image) => client.image(image, width).await.ok()?,
+            Source::Tmdb(path) => seerr::image(path, width).await.ok()?,
+        };
         if let Some(path) = &path
             && let Err(e) = write(path, &file).await
         {
@@ -82,13 +123,18 @@ impl Images {
     }
 
     /// The tag changes whenever the image does, so files never get outdated.
-    fn path(&self, image: &ImageRef, width: u32) -> Option<PathBuf> {
-        let tag: String = image
-            .tag
-            .chars()
-            .filter(char::is_ascii_alphanumeric)
-            .collect();
-        let name = format!("{}-{}-{tag}-{width}", image.item_id.simple(), image.kind);
+    fn path(&self, image: &Source, width: u32) -> Option<PathBuf> {
+        let safe = |text: &str| -> String {
+            let text = text.chars();
+            text.filter(char::is_ascii_alphanumeric).collect()
+        };
+        let name = match image {
+            Source::Jellyfin(image) => {
+                let (id, tag) = (image.item_id.simple(), safe(&image.tag));
+                format!("{id}-{}-{tag}-{width}", image.kind)
+            }
+            Source::Tmdb(path) => format!("tmdb-{}-{width}", safe(path)),
+        };
         Some(self.folder.as_ref()?.join(name))
     }
 

@@ -1,6 +1,6 @@
 import { LineEdit, ScrollView } from "std-widgets.slint";
 import { CardList, SearchState } from "../globals/app-state.slint";
-import { CardRows } from "../components/card-list.slint";
+import { CardRows, CardStrip } from "../components/card-list.slint";
 import { PageHeader } from "../components/page-header.slint";
 
 export component SearchPage inherits Rectangle {
@@ -43,6 +43,28 @@ export component SearchPage inherits Rectangle {
                 CardRows {
                     list: CardList.search;
                     rows: SearchState.rows;
+                }
+
+                if SearchState.requests.length > 0: HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    padding-top: SearchState.rows.length > 0 ? 16px : 0px;
+
+                    CardStrip {
+                        list: CardList.requests;
+                        title: "Request with Seerr";
+                        cards: SearchState.requests;
+                    }
+                }
+
+                if SearchState.requests-error != "": HorizontalLayout {
+                    padding: 16px;
+
+                    Text {
+                        text: SearchState.requests-error;
+                        color: #a0a0b0;
+                        wrap: word-wrap;
+                    }
                 }
             }
         }

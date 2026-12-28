@@ -140,6 +140,18 @@ impl Client {
         User::from_dto(user_api::get_current_user(&self.config).await?)
     }
 
+    /// Lets the device or service that shows `code` sign in as this user.
+    pub async fn approve_quick_connect(&self, code: &str) -> Result<()> {
+        let params = api::AuthorizeQuickConnectParams {
+            code: code.to_string(),
+            user_id: self.user_id(),
+        };
+        match api::authorize_quick_connect(&self.config, params).await? {
+            true => Ok(()),
+            false => Err(Error::Decode("the code was not accepted".to_string())),
+        }
+    }
+
     /// The profile picture, if there is one.
     pub async fn user_image(&self) -> Result<Option<Vec<u8>>> {
         let user = self.user().await?;
@@ -166,7 +178,7 @@ impl Client {
     }
 }
 
-pub(super) fn candidate_urls(address: &str) -> Vec<String> {
+pub(crate) fn candidate_urls(address: &str) -> Vec<String> {
     let address = address.trim().trim_end_matches('/');
     if address.is_empty() {
         vec![]
