@@ -1,12 +1,16 @@
 use std::{sync::Arc, time::Duration};
 
-use jellyfin_api::apis::{configuration::Configuration, urlencode};
+use jellyfin_api::apis::{
+    configuration::{self, Configuration},
+    urlencode,
+};
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
 use serde::{Deserialize, Serialize};
 use tokio::sync::OnceCell;
 use uuid::Uuid;
 
 use super::{Error, Result, User};
+use crate::logging;
 
 const APP_NAME: &str = "slint-jellyfin";
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -102,6 +106,9 @@ pub(super) fn configuration(
     device: &Device,
     token: Option<&str>,
 ) -> Result<Configuration> {
+    if let Some(token) = token {
+        logging::hide(token);
+    }
     let mut auth = HeaderValue::from_str(&auth_header(device, token))
         .map_err(|e| Error::Decode(e.to_string()))?;
     auth.set_sensitive(true);
@@ -120,7 +127,7 @@ pub(super) fn configuration(
     Ok(Configuration {
         base_path: server_url.to_string(),
         user_agent: Some(format!("{APP_NAME}/{APP_VERSION}")),
-        client,
+        client: configuration::Client(client),
         ..Default::default()
     })
 }

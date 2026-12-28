@@ -11,7 +11,11 @@ use crate::{App, AppState, LoginState, Page, storage};
 pub fn restore(ctx: &Ctx) {
     match storage::load_session().map(Client::from_session) {
         Some(Ok(client)) => enter(ctx, client),
-        _ => ctx.set_page(Page::Login),
+        Some(Err(e)) => {
+            log::error!("could not use the saved session: {e}");
+            ctx.set_page(Page::Login);
+        }
+        None => ctx.set_page(Page::Login),
     }
 }
 
@@ -38,7 +42,10 @@ pub fn bind(app: &App, ctx: &Ctx) {
                             storage::save_session(client.session());
                             enter(&ctx, client);
                         }
-                        Err(e) => app.global::<LoginState>().set_error(e.to_string().into()),
+                        Err(e) => {
+                            log::error!("could not sign in: {e}");
+                            app.global::<LoginState>().set_error(e.to_string().into());
+                        }
                     }
                 });
             });

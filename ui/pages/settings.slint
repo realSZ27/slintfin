@@ -156,6 +156,30 @@ export component SettingsPage inherits Rectangle {
                         current-index <=> SettingsState.renderer-index;
                     }
                 }
+
+                Heading { text: "Troubleshooting"; }
+
+                Setting {
+                    name: "Log level";
+                    description: "What to write to the log file. To find a problem, choose Debug, and make it happen again. Trace also has what mpv and other libraries do in detail, and gets large.";
+
+                    Choice {
+                        accessible-label: "Log level";
+                        // Same order as LOG_LEVELS in src/pages/settings.rs.
+                        model: ["Errors", "Warnings", "Info (default)", "Debug", "Trace"];
+                        current-index <=> SettingsState.log-level-index;
+                    }
+                }
+
+                Setting {
+                    name: "Log file";
+                    description: SettingsState.log-file;
+
+                    ActionButton {
+                        text: "Open";
+                        clicked => { AppState.open-log(); }
+                    }
+                }
             }
         }
     }

@@ -170,7 +170,7 @@ fn keep_awake() -> Option<KeepAwake> {
         .app_reverse_domain("slintfin")
         .create();
     awake
-        .inspect_err(|e| log!("could not keep the screen on: {e}"))
+        .inspect_err(|e| log::warn!("could not keep the screen on: {e}"))
         .ok()
 }
 
@@ -214,9 +214,11 @@ fn switch_stream(ctx: &Ctx, tracks: Tracks, max_bitrate: Option<i32>) {
             let result = client.playback(id, Some(&tracks), max_bitrate).await;
             load.ui(move |app| match result {
                 Ok(playback) => replace_stream(&ctx, app, playback),
-                Err(e) => app
-                    .global::<PlayerState>()
-                    .set_message(format!("Could not switch: {e}").into()),
+                Err(e) => {
+                    log::error!("could not switch the stream: {e}");
+                    app.global::<PlayerState>()
+                        .set_message(format!("Could not switch: {e}").into());
+                }
             });
         }
     });
@@ -226,6 +228,7 @@ fn switch_stream(ctx: &Ctx, tracks: Tracks, max_bitrate: Option<i32>) {
 }
 
 fn replace_stream(ctx: &Ctx, app: &App, playback: Playback) {
+    log::info!("switching to {playback}");
     let Some(old) = ctx.0.playing.lock().unwrap().take() else {
         return;
     };
@@ -233,7 +236,7 @@ fn replace_stream(ctx: &Ctx, app: &App, playback: Playback) {
     let old_playback = old.playback.clone();
     ctx.rt().spawn(async move {
         if let Err(e) = old_playback.stop_transcode().await {
-            log!("could not stop the transcode: {e}");
+            log::warn!("could not stop the transcode: {e}");
         }
     });
     if start(ctx, playback.play_request(position)) {
@@ -367,6 +370,7 @@ pub async fn load(load: Load, client: Client, id: Uuid, from_start: bool) -> Res
     };
     let ctx = load.ctx.clone();
     let next = load.clone();
+    log::info!("playing {playback} from {position:?}");
     load.ui(move |app| {
         if !start(&ctx, playback.play_request(position)) {
             return;
@@ -389,7 +393,7 @@ fn start(ctx: &Ctx, request: mpv::PlayRequest) -> bool {
     match mpv::play(ctx.0.mpv, request) {
         Ok(()) => true,
         Err(e) => {
-            ctx.show_error(&format!("Playback failed: {e}"));
+            ctx.show_error(&format!("Playback failed: {}", mpv::describe(&e)));
             false
         }
     }
@@ -398,7 +402,7 @@ fn start(ctx: &Ctx, request: mpv::PlayRequest) -> bool {
 async fn report(mpv: &'static Mpv, playback: Playback, position: Arc<Mutex<Duration>>) {
     let started = *position.lock().unwrap();
     if let Err(e) = playback.report_started(started).await {
-        log!("could not report playback start: {e}");
+        log::warn!("could not report playback start: {e}");
     }
     loop {
         tokio::time::sleep(REPORT_INTERVAL).await;
@@ -411,7 +415,7 @@ async fn report(mpv: &'static Mpv, playback: Playback, position: Arc<Mutex<Durat
             .get_property::<String>("pause")
             .is_ok_and(|p| p == "yes");
         if let Err(e) = playback.report_progress(now, paused).await {
-            log!("could not report playback progress: {e}");
+            log::warn!("could not report playback progress: {e}");
         }
     }
 }
@@ -442,7 +446,7 @@ impl Ctx {
                 _ => position,
             };
             if let Err(e) = playing.playback.report_stopped(position).await {
-                log!("could not report playback stop: {e}");
+                log::warn!("could not report playback stop: {e}");
             }
         })
     }

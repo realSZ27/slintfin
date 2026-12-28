@@ -34,16 +34,22 @@ pub fn image_folder() -> io::Result<PathBuf> {
 
 /// `None` when there is no such file, or it can't be used.
 pub fn load<T: DeserializeOwned>(name: &str) -> Option<T> {
-    let json = fs::read(path(name).ok()?).ok()?;
+    let json = path(name)
+        .and_then(fs::read)
+        .inspect_err(|e| match e.kind() {
+            io::ErrorKind::NotFound => log::debug!("there is no {name}"),
+            _ => log::warn!("could not read {name}: {e}"),
+        })
+        .ok()?;
     serde_json::from_slice(&json)
-        .inspect_err(|e| log!("ignoring {name}: {e}"))
+        .inspect_err(|e| log::warn!("ignoring {name}: {e}"))
         .ok()
 }
 
 /// Failing only means that the next start won't know about it.
 pub fn save<T: Serialize>(name: &str, value: &T) {
     if let Err(e) = write(name, value) {
-        log!("could not save {name}: {e}");
+        log::warn!("could not save {name}: {e}");
     }
 }
 
@@ -81,6 +87,6 @@ pub fn delete(name: &str) {
     if let Err(e) = result
         && e.kind() != io::ErrorKind::NotFound
     {
-        log!("could not delete {name}: {e}");
+        log::warn!("could not delete {name}: {e}");
     }
 }

@@ -37,7 +37,7 @@ impl Default for Images {
             downloads: Semaphore::new(MAX_DOWNLOADS),
             decoders: Semaphore::new(MAX_DECODERS),
             folder: folder
-                .inspect_err(|e| log!("images won't be kept: {e}"))
+                .inspect_err(|e| log::warn!("images won't be kept: {e}"))
                 .ok(),
         }
     }
@@ -70,7 +70,7 @@ impl Images {
         if let Some(path) = &path
             && let Err(e) = write(path, &file).await
         {
-            log!("could not keep an image: {e}");
+            log::warn!("could not keep an image: {e}");
         }
         Some(file)
     }
@@ -105,7 +105,7 @@ impl Images {
     fn delete_oldest(&self, keep: u64) {
         let Some(folder) = &self.folder else { return };
         if let Err(e) = delete_oldest(folder, keep) {
-            log!("could not clean up the images: {e}");
+            log::warn!("could not clean up the images: {e}");
         }
     }
 }

@@ -40,6 +40,11 @@ export component ErrorPage inherits Rectangle {
             }
 
             ActionButton {
+                text: "Open log";
+                clicked => { AppState.open-log(); }
+            }
+
+            ActionButton {
                 icon: Icons.log-out;
                 text: "Log out";
                 clicked => { AppState.log-out(); }

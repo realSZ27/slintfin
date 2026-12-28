@@ -17,7 +17,7 @@ use slint::ComponentHandle;
 use super::{
     PlayRequest,
     context::{GetProcAddress, RenderContext},
-    gl,
+    describe, gl,
 };
 use crate::settings::Renderer;
 use crate::{App, AppState, Page, PlayerState, memory};
@@ -80,6 +80,7 @@ pub fn install_renderer(
 
     app.window()
         .set_rendering_notifier(move |state, graphics_api| match state {
+            slint::RenderingState::RenderingSetup => log_graphics(graphics_api),
             slint::RenderingState::BeforeRendering => {
                 let Some(app) = app_weak.upgrade() else {
                     return;
@@ -129,7 +130,7 @@ pub fn install_renderer(
                     {
                         let _ = app_weak.upgrade_in_event_loop(move |app| {
                             app.global::<PlayerState>()
-                                .invoke_ended(e.to_string().into());
+                                .invoke_ended(describe(&e).into());
                         });
                     }
                 }
@@ -153,6 +154,20 @@ pub fn install_renderer(
         })
 }
 
+fn log_graphics(graphics_api: &slint::GraphicsAPI) {
+    use glow::HasContext;
+    let slint::GraphicsAPI::NativeOpenGL { get_proc_address } = graphics_api else {
+        return log::error!("not using OpenGL, but {graphics_api:?}");
+    };
+    let names = [glow::RENDERER, glow::VENDOR, glow::VERSION];
+    // SAFETY: Slint calls the notifier while its context is current.
+    let [renderer, vendor, version] = unsafe {
+        let gl = glow::Context::from_loader_function_cstr(|name| get_proc_address(name));
+        names.map(|name| gl.get_parameter_string(name))
+    };
+    log::info!("drawing with {renderer} by {vendor}, OpenGL {version}");
+}
+
 fn redraw_soon(app: &slint::Weak<App>) {
     let _ = app.upgrade_in_event_loop(|app| app.window().request_redraw());
 }
@@ -162,6 +177,7 @@ fn create(
     graphics_api: &slint::GraphicsAPI,
     app: &slint::Weak<App>,
 ) -> Option<Drawing> {
+    log::debug!("creating mpv's {:?} renderer", wanted_renderer());
     let get_proc_address = match graphics_api {
         slint::GraphicsAPI::NativeOpenGL { get_proc_address } => *get_proc_address,
         _ => panic!("Non-opengl graphics api"),
@@ -171,7 +187,7 @@ fn create(
     // Called once right away, which triggers the first redraw.
     let on_update = move || redraw_soon(&app);
     Drawing::new(mpv, wanted_renderer(), context, get_proc_address, on_update)
-        .inspect_err(|e| log!("failed to create mpv render context: {e}"))
+        .inspect_err(|e| log::error!("failed to create mpv render context: {}", describe(e)))
         .ok()
 }
 
@@ -237,7 +253,7 @@ impl Drawing {
                     self.texture.width,
                     self.texture.height,
                 ) {
-                    log!("mpv render error: {e}");
+                    log::error!("mpv render error: {}", describe(&e));
                 }
             });
 

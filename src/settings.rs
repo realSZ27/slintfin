@@ -2,6 +2,7 @@
 
 use std::ffi::CStr;
 
+use log::LevelFilter;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -16,6 +17,8 @@ pub struct Settings {
     /// How much video mpv downloads ahead, in MiB.
     pub buffer: i32,
     pub renderer: Renderer,
+    /// What goes into the log file.
+    pub log_level: LevelFilter,
 }
 
 /// What the player offers during the credits.
@@ -66,6 +69,7 @@ impl Default for Settings {
             max_bitrate: None,
             buffer: 64,
             renderer: Renderer::Gpu,
+            log_level: LevelFilter::Info,
         }
     }
 }

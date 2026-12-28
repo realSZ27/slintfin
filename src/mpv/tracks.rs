@@ -4,6 +4,8 @@ use std::sync::Mutex;
 
 use libmpv2::Mpv;
 
+use super::describe;
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Subtitle {
     Off,
@@ -68,7 +70,7 @@ fn load_subtitle(mpv: &Mpv) {
     }
     let client = match mpv.create_client(None) {
         Ok(client) => client,
-        Err(e) => return log!("mpv: no client for subtitles: {e}"),
+        Err(e) => return log::error!("mpv: no client for subtitles: {}", describe(&e)),
     };
     std::thread::spawn(move || {
         loop {
@@ -78,7 +80,7 @@ fn load_subtitle(mpv: &Mpv) {
                     // "cached" selects it if it has been loaded before.
                     let args = [&file.url, "cached", &file.title, &file.language];
                     if let Err(e) = client.command("sub-add", &args) {
-                        log!("could not load subtitle {}: {e}", file.title);
+                        log::error!("could not load subtitle {}: {}", file.title, describe(&e));
                     }
                 }
                 other => set(&client, "sid", &sid(other)),
@@ -99,6 +101,6 @@ fn sid(subtitle: &Subtitle) -> String {
 
 fn set(mpv: &Mpv, property: &str, value: &str) {
     if let Err(e) = mpv.set_property(property, value) {
-        log!("setting {property} failed: {e}");
+        log::error!("setting {property} failed: {}", describe(&e));
     }
 }

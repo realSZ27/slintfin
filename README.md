@@ -28,8 +28,14 @@ Push a tag like `v0.2.0`. GitHub Actions then builds a zip for Windows and an Ap
 and adds them to a draft release. The version in `Cargo.toml` should be the same.
 
 # Finding problems
-Errors are written to `log.txt`, next to the settings. The log from the run before is
-`log.old.txt`.
+The settings page can open the log file, and set how much is written to it. For most
+problems, choose "Debug" and make the problem happen again. If the app doesn't get that
+far, start it with the environment variable `SLINTFIN_LOG` set to `debug` or `trace`.
+
+Access tokens are removed from the log, but it has the names of videos and, in some
+messages, the address of the server.
+
+The file is `log.txt`, next to the settings. The log from the run before is `log.old.txt`.
 - Windows: `%LOCALAPPDATA%\Slintfin\data\`
 - Linux: `~/.local/share/slintfin/`
 - macOS: `~/Library/Application Support/Slintfin/`

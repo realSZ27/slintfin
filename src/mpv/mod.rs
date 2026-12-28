@@ -44,6 +44,7 @@ SOFTWARE.
 //! * [`context`]: mpv's API for drawing with OpenGL
 //! * [`controls`]: UI callbacks -> mpv
 //! * [`events`]: mpv property changes -> UI
+//! * [`messages`]: mpv's log messages -> log file
 //! * [`render`]: mpv video -> Slint image
 //! * [`tracks`]: which audio and subtitles are playing
 //! * [`stats`]: numbers about the playback
@@ -52,6 +53,7 @@ mod context;
 mod controls;
 mod events;
 mod gl;
+mod messages;
 mod render;
 mod stats;
 mod tracks;
@@ -59,6 +61,7 @@ mod tracks;
 pub use context::can_choose_renderer;
 pub use controls::bind_controls;
 pub use events::spawn_event_thread;
+pub use messages::{describe, forward_messages, set_message_level};
 pub use render::{install_renderer, play, set_renderer};
 pub use stats::stats;
 pub use tracks::{ExternalSubtitle, Subtitle, select_tracks};
@@ -70,17 +73,24 @@ pub fn create() -> &'static Mpv {
     // `Mpv::with_initializer` creates the handle, runs the closure (options
     // can only be set here, before init) and then calls `mpv_initialize`.
     let mpv = Mpv::with_initializer(|init| {
-        init.set_option("terminal", "no")?;
+        let set = |option, value: &str| {
+            init.set_option(option, value)
+                .inspect_err(|e| log::error!("mpv option {option}={value}: {}", describe(e)))
+        };
+        set("terminal", "no")?;
         // Render through the render API (no mpv-owned window).
-        init.set_option("vo", "libmpv")?;
+        set("vo", "libmpv")?;
         // By default mpv hands over frames early, and then blocks while drawing
         // until it's time to show them. That is Slint's thread, so everything
         // else would only move at the frame rate of the video.
-        init.set_option("video-timing-offset", 0)?;
+        set("video-timing-offset", "0")?;
         // Decode on the GPU where that is reliable, and on the CPU otherwise.
-        init.set_option("hwdec", "auto-safe")?;
+        set("hwdec", "auto-safe")?;
         // In percent. Same as `maximum` in ui/components/volume-bar.slint.
-        init.set_option("volume-max", 150)?;
+        set("volume-max", "150")?;
+        // Otherwise, mpv starts yt-dlp for videos that fail to load. That takes a
+        // while, and can't work. This option may be missing, which is fine.
+        let _ = set("ytdl", "no");
         Ok(())
     })
     .expect("failed to create mpv instance");
@@ -109,7 +119,7 @@ pub fn set_buffer(mpv: &Mpv, size: i32) {
         ("demuxer-max-back-bytes", size / 4),
     ] {
         if let Err(e) = mpv.set_property(option, format!("{size}MiB")) {
-            log!("setting {option} failed: {e}");
+            log::warn!("setting {option} failed: {}", describe(&e));
         }
     }
 }
@@ -138,7 +148,7 @@ fn load(mpv: &Mpv, req: &PlayRequest) -> libmpv2::Result<()> {
 pub fn stop(mpv: &Mpv) {
     render::forget_request();
     if let Err(e) = mpv.command("stop", &[]) {
-        log!("stop failed: {e}");
+        log::error!("stop failed: {}", describe(&e));
     }
 }
 
@@ -147,4 +157,82 @@ pub fn stop(mpv: &Mpv) {
 /// thread sees `Shutdown`.
 pub fn shutdown(mpv: &'static Mpv) {
     let _ = mpv.command("quit", &[]);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use libmpv2::events::Event;
+
+    use super::*;
+
+    /// Whether this version of mpv accepts what the app tells it. Linux distributions
+    /// have all kinds of versions.
+    #[test]
+    fn plays_a_file() {
+        let mpv = create();
+        // The app draws the video itself, which there is no window for here.
+        for (option, value) in [("vo", "null"), ("ao", "null")] {
+            mpv.set_property(option, value).unwrap();
+        }
+        set_buffer(mpv, 64);
+        let events = mpv.create_client(None).unwrap();
+
+        let path = std::env::temp_dir().join(format!("slintfin-test-{}.wav", std::process::id()));
+        std::fs::write(&path, silence()).unwrap();
+        let request = PlayRequest {
+            url: path.to_str().unwrap().to_string(),
+            title: "Silence".to_string(),
+            start_seconds: Some(0.5),
+            audio: Some(1),
+            subtitle: Subtitle::Off,
+        };
+        load(mpv, &request).map_err(|e| describe(&e)).unwrap();
+
+        let start = Instant::now();
+        loop {
+            assert!(
+                start.elapsed() < Duration::from_secs(20),
+                "nothing happened"
+            );
+            match events.wait_event(1.0) {
+                Some(Ok(Event::PlaybackRestart)) => break,
+                Some(Err(e)) => panic!("{}", describe(&e)),
+                _ => {}
+            }
+        }
+        assert_eq!(mpv.get_property::<String>("aid").unwrap(), "1");
+        assert_eq!(mpv.get_property::<String>("sid").unwrap(), "no");
+        assert_eq!(
+            mpv.get_property::<String>("media-title").unwrap(),
+            "Silence"
+        );
+        assert!(mpv.get_property::<f64>("time-pos").unwrap() >= 0.4);
+        stop(mpv);
+        shutdown(mpv);
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// A WAV file with 5 seconds of 8 bit mono.
+    fn silence() -> Vec<u8> {
+        const RATE: u32 = 8000;
+        let samples = vec![128; 5 * RATE as usize];
+        let length = samples.len() as u32;
+        let mut file = Vec::new();
+        file.extend(b"RIFF");
+        file.extend((36 + length).to_le_bytes());
+        file.extend(b"WAVEfmt ");
+        file.extend(16u32.to_le_bytes());
+        // PCM, one channel
+        file.extend([1, 0, 1, 0]);
+        file.extend(RATE.to_le_bytes());
+        // Bytes per second, then per sample, and bits per sample
+        file.extend(RATE.to_le_bytes());
+        file.extend([1, 0, 8, 0]);
+        file.extend(b"data");
+        file.extend(length.to_le_bytes());
+        file.extend(samples);
+        file
+    }
 }

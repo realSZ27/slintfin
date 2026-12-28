@@ -3,6 +3,7 @@
 use libmpv2::Mpv;
 use slint::ComponentHandle;
 
+use super::describe;
 use crate::{App, AspectRatio, PlayerState};
 
 /// Connects the Slint callbacks (pause, seek, tracks, ...) to mpv.
@@ -13,32 +14,32 @@ pub fn bind_controls(app: &App, mpv: &'static Mpv) {
     // writes a C `int`.
     player.on_toggle_pause(move || {
         if let Err(e) = mpv.command("cycle", &["pause"]) {
-            log!("toggle pause failed: {e}");
+            log::error!("toggle pause failed: {}", describe(&e));
         }
     });
     player.on_toggle_mute(move || {
         if let Err(e) = mpv.command("cycle", &["mute"]) {
-            log!("toggle mute failed: {e}");
+            log::error!("toggle mute failed: {}", describe(&e));
         }
     });
     player.on_skip(move |seconds| {
         if let Err(e) = mpv.command("seek", &[&seconds.to_string()]) {
-            log!("skip failed: {e}");
+            log::error!("skip failed: {}", describe(&e));
         }
     });
     player.on_seek(move |val| {
         if let Err(e) = mpv.set_property("time-pos", val as f64) {
-            log!("seek failed: {e}");
+            log::error!("seek failed: {}", describe(&e));
         }
     });
     player.on_set_volume(move |val| {
         if let Err(e) = mpv.set_property("volume", val as f64) {
-            log!("set volume failed: {e}");
+            log::error!("set volume failed: {}", describe(&e));
         }
     });
     player.on_set_speed(move |val| {
         if let Err(e) = mpv.set_property("speed", val as f64) {
-            log!("set speed failed: {e}");
+            log::error!("set speed failed: {}", describe(&e));
         }
     });
     player.on_set_subtitle_delay({
@@ -69,7 +70,7 @@ pub fn bind_controls(app: &App, mpv: &'static Mpv) {
                 .set_property("keepaspect", keep)
                 .and_then(|()| mpv.set_property("panscan", crop));
             if let Err(e) = result {
-                return log!("set aspect ratio failed: {e}");
+                return log::error!("set aspect ratio failed: {}", describe(&e));
             }
             if let Some(app) = app.upgrade() {
                 app.global::<PlayerState>().set_aspect(aspect);
@@ -82,7 +83,7 @@ fn set_subtitle_delay(app: &App, mpv: &Mpv, seconds: f64) {
     // To milliseconds. Without this, steps of 0.1 add up to 0.30000001.
     let seconds = (seconds * 1000.0).round() / 1000.0;
     if let Err(e) = mpv.set_property("sub-delay", seconds) {
-        return log!("set subtitle delay failed: {e}");
+        return log::error!("set subtitle delay failed: {}", describe(&e));
     }
     app.global::<PlayerState>()
         .set_subtitle_delay(seconds as f32);

@@ -23,14 +23,11 @@ SOFTWARE.
 // Without this, Windows opens a console next to the app. Debug builds keep it.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-// First, for its macro.
-#[macro_use]
-mod log;
-
 // Not everything in there has a page yet (Quick Connect, for example).
 #[allow(dead_code, unused_imports)]
 mod jellyfin;
 mod locale;
+mod logging;
 mod memory;
 mod mpv;
 mod pages;
@@ -42,9 +39,16 @@ mod units;
 // Generates `App`, `TrackInfo`, ... from the .slint files that build.rs compiles.
 slint::include_modules!();
 
+use settings::Settings;
+
 fn main() {
-    log::init();
+    logging::init();
+    let settings: Settings = storage::load(storage::SETTINGS).unwrap_or_default();
+    logging::set_initial_level(settings.log_level);
+    log::info!("{settings:?}");
+
     let mpv = mpv::create();
+    mpv::forward_messages(mpv);
     // By default there would be a thread for every core, but they only wait for the
     // server. Images are decoded on other threads.
     let rt = tokio::runtime::Builder::new_multi_thread()
@@ -57,7 +61,7 @@ fn main() {
     // and `Renderer::GpuNext` only draws pink with the ES driver of AMD.
     let backend = slint::BackendSelector::new().require_opengl();
     if let Err(e) = backend.select() {
-        log!("could not ask for desktop OpenGL: {e}");
+        log::warn!("could not ask for desktop OpenGL: {e}");
     }
     let app = App::new().unwrap();
 
@@ -67,14 +71,14 @@ fn main() {
     if let Err(error) = mpv::install_renderer(&app, mpv) {
         match error {
             slint::SetRenderingNotifierError::Unsupported => {
-                log!("Slintfin needs OpenGL, which isn't available.")
+                log::error!("Slintfin needs OpenGL, which isn't available.")
             }
-            other => log!("could not set rendering notifier: {other:?}"),
+            other => log::error!("could not set rendering notifier: {other:?}"),
         }
         std::process::exit(1);
     }
 
-    let ctx = pages::Ctx::new(&app, rt.handle(), mpv);
+    let ctx = pages::Ctx::new(&app, rt.handle(), mpv, settings);
     session::bind(&app, &ctx);
     session::restore(&ctx);
 
@@ -82,4 +86,6 @@ fn main() {
     ctx.shutdown();
 
     mpv::shutdown(mpv);
+    // Without this line, the app has crashed.
+    log::info!("closed");
 }

@@ -7,6 +7,7 @@ use libmpv2::{
 };
 use slint::ComponentHandle;
 
+use super::describe;
 use crate::{App, PlayerState, TimeRange};
 
 /// Starts the thread that turns mpv property changes into Slint property
@@ -49,7 +50,7 @@ fn cached_ranges(state: &str) -> Vec<TimeRange> {
 
 fn run_event_loop(client: Mpv, app_weak: slint::Weak<App>) {
     if let Err(e) = client.disable_deprecated_events() {
-        log!("mpv: disable_deprecated_events failed: {e}");
+        log::error!("mpv: disable_deprecated_events failed: {}", describe(&e));
     }
     for (id, (name, format)) in [
         ("duration", Format::Double),
@@ -66,7 +67,7 @@ fn run_event_loop(client: Mpv, app_weak: slint::Weak<App>) {
     .enumerate()
     {
         if let Err(e) = client.observe_property(name, format, id as u64 + 1) {
-            log!("mpv: failed to observe {name}: {e}");
+            log::error!("mpv: failed to observe {name}: {}", describe(&e));
         }
     }
 
@@ -144,6 +145,8 @@ fn run_event_loop(client: Mpv, app_weak: slint::Weak<App>) {
                 _ => {}
             },
 
+            Some(Ok(Event::QueueOverflow)) => log::warn!("lost events of mpv"),
+
             Some(Ok(Event::FileLoaded)) => super::tracks::file_loaded(&client),
 
             // Volume event is not emitted when changing from undefined
@@ -162,8 +165,8 @@ fn run_event_loop(client: Mpv, app_weak: slint::Weak<App>) {
                 push_ended(&app_weak, String::new());
             }
             // A file failed to load; no other event we use carries an mpv error.
-            Some(Err(e @ Error::Raw(_))) => push_ended(&app_weak, e.to_string()),
-            Some(Err(e)) => log!("mpv event error: {e}"),
+            Some(Err(e @ Error::Raw(_))) => push_ended(&app_weak, describe(&e)),
+            Some(Err(e)) => log::error!("mpv event error: {}", describe(&e)),
 
             Some(Ok(_)) | None => {}
         }

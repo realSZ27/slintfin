@@ -9,13 +9,51 @@
  */
 
 
-pub use reqwest::Client;
+use std::{error::Error as _, time::Instant};
+
+/// Logs the requests. Not generated, see `.openapi-generator-ignore`.
+#[derive(Clone, Debug)]
+pub struct Client(pub reqwest::Client);
+
+impl Client {
+    pub fn request(&self, method: reqwest::Method, url: impl reqwest::IntoUrl) -> reqwest::RequestBuilder {
+        self.0.request(method, url)
+    }
+
+    pub async fn execute(&self, request: reqwest::Request) -> reqwest::Result<reqwest::Response> {
+        let (method, url) = (request.method().clone(), request.url().clone());
+        // Without the server, which is always the same.
+        let query = url.query().map(|query| format!("?{query}")).unwrap_or_default();
+        let name = format!("{method} {}{query}", url.path());
+        let start = Instant::now();
+        let result = self.0.execute(request).await;
+        let time = start.elapsed().as_millis();
+        match &result {
+            Ok(response) if response.status().is_success() => {
+                log::debug!(target: "http", "{name}: {} after {time} ms", response.status())
+            }
+            Ok(response) => {
+                log::warn!(target: "http", "{name}: {} after {time} ms", response.status())
+            }
+            Err(error) => {
+                let mut message = error.to_string();
+                let mut source = error.source();
+                while let Some(cause) = source {
+                    message += &format!(": {cause}");
+                    source = cause.source();
+                }
+                log::warn!(target: "http", "{name}: failed after {time} ms: {message}")
+            }
+        }
+        result
+    }
+}
 
 #[derive(Clone)]
 pub struct Configuration {
     pub base_path: String,
     pub user_agent: Option<String>,
-    pub client: reqwest::Client,
+    pub client: Client,
     pub basic_auth: Option<BasicAuth>,
     pub oauth_access_token: Option<String>,
     pub bearer_access_token: Option<String>,
@@ -67,7 +105,7 @@ impl Default for Configuration {
         Configuration {
             base_path: "http://localhost".to_owned(),
             user_agent: Some("OpenAPI-Generator/12.4.0/rust".to_owned()),
-            client: reqwest::Client::new(),
+            client: Client(reqwest::Client::new()),
             basic_auth: None,
             oauth_access_token: None,
             bearer_access_token: None,

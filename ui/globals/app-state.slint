@@ -83,6 +83,7 @@ export global AppState {
     callback retry();
     callback open-search();
     callback open-settings();
+    callback open-log();           // in another program
     callback open-profile();
     callback log-out();
 }
@@ -109,10 +110,12 @@ export global SettingsState {
     in-out property <int> quality-index;
     in-out property <int> buffer-index;
     in-out property <int> renderer-index;
+    in-out property <int> log-level-index;
     callback changed();
 
     in property <[string]> qualities;
     in property <[string]> buffers;
+    in property <string> log-file;            // its path
     in property <bool> can-choose-renderer;   // or else mpv is too old
     in property <bool> can-transcode;   // or else there is only one quality
     in property <int> remembered;       // number of shows with remembered tracks

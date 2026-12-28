@@ -1,6 +1,7 @@
 //! Posters, backdrops and logos.
 
 use jellyfin_api::apis::urlencode;
+use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -33,7 +34,9 @@ impl Client {
     }
 
     pub(super) async fn download(&self, url: String) -> Result<Vec<u8>> {
-        let response = self.config.client.get(url).send().await?;
+        let client = &self.config.client;
+        let request = client.request(Method::GET, url).build()?;
+        let response = client.execute(request).await?;
         let status = response.status();
         if !status.is_success() {
             let body = response.text().await.unwrap_or_default();

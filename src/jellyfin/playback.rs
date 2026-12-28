@@ -6,6 +6,7 @@ use jellyfin_api::{
     apis::{media_info_api, session_api, urlencode},
     models as dto,
 };
+use reqwest::Method;
 use uuid::Uuid;
 
 use super::{
@@ -223,6 +224,35 @@ pub(super) fn mpv_track(source: &MediaSource, index: i32, kind: StreamKind) -> O
     Some(indexes.iter().position(|other| *other == index)? + 1)
 }
 
+/// For the log.
+impl std::fmt::Display for Playback {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (item, source) = (&self.item, &self.source);
+        let container = source.container.as_deref().unwrap_or("unknown container");
+        write!(f, "{:?} ({}), ", item.full_title(), item.id)?;
+        write!(f, "{:?} of {container}", self.method)?;
+        let video = source.streams(StreamKind::Video).next();
+        let current = |index: Option<i32>| {
+            let index = index?;
+            source.streams.iter().find(|stream| stream.index == index)
+        };
+        for (name, stream) in [
+            ("video", video),
+            ("audio", current(self.tracks.audio)),
+            ("subtitles", current(self.tracks.subtitle)),
+        ] {
+            match stream {
+                Some(stream) => write!(f, ", {name} {} {:?}", stream.index, stream.title)?,
+                None => write!(f, ", no {name}")?,
+            }
+        }
+        if let Some(limit) = self.max_bitrate {
+            write!(f, ", up to {limit} bits/s")?;
+        }
+        Ok(())
+    }
+}
+
 impl Playback {
     /// Where the user left off, or zero.
     pub fn resume_position(&self) -> Duration {
@@ -289,7 +319,9 @@ impl Playback {
             urlencode(device),
             urlencode(id),
         );
-        let response = self.client.config.client.delete(url).send().await?;
+        let client = &self.client.config.client;
+        let request = client.request(Method::DELETE, url).build()?;
+        let response = client.execute(request).await?;
         match response.status() {
             status if status.is_success() => Ok(()),
             status => Err(Error::from_status(status, String::new())),

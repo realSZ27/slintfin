@@ -21,3 +21,7 @@
 #docs/*.md
 # Then explicitly reverse the ignore rule for a single file:
 #!docs/README.md
+
+# Changed by hand, for logging the requests. Cargo.toml needs the `log` crate for it.
+Cargo.toml
+src/apis/configuration.rs

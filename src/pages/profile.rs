@@ -21,7 +21,7 @@ pub async fn load_picture(load: &Load, client: &Client) {
     let file = match client.user_image().await {
         Ok(Some(file)) => file,
         Ok(None) => return,
-        Err(e) => return log!("could not load the profile picture: {e}"),
+        Err(e) => return log::warn!("could not load the profile picture: {e}"),
     };
     if let Some(picture) = load.ctx.0.images.decode(file).await {
         load.ui(move |app| {

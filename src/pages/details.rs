@@ -712,7 +712,7 @@ async fn more_episodes(client: &Client, item: &Item) -> Option<Vec<Item>> {
         return None;
     };
     let episodes = client.episodes(series, season).await;
-    let episodes = episodes.inspect_err(|e| log!("could not load more episodes: {e}"));
+    let episodes = episodes.inspect_err(|e| log::warn!("could not load more episodes: {e}"));
     Some(neighbors(episodes.ok()?, item.id))
 }
 
@@ -733,7 +733,7 @@ async fn similar(client: &Client, item: &Item) -> Option<Vec<Item>> {
         return None;
     }
     let items = client.similar(item.id, MAX_MORE as i32).await;
-    let items = items.inspect_err(|e| log!("could not load similar titles: {e}"));
+    let items = items.inspect_err(|e| log::warn!("could not load similar titles: {e}"));
     items.ok()
 }
 

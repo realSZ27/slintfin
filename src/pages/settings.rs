@@ -1,11 +1,12 @@
 //! The settings page. Changes apply, and are saved, right away.
 
+use log::LevelFilter;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use super::{Ctx, Load, tracks};
 use crate::jellyfin::{Client, Result};
 use crate::settings::{Credits, QUALITIES, RememberTracks, Renderer, Settings};
-use crate::{App, Page, SettingsState, mpv, storage, units};
+use crate::{App, Page, SettingsState, logging, mpv, storage, units};
 
 /// In the order of the lists in `ui/pages/settings.slint`.
 const CREDITS: [Credits; 3] = [Credits::Both, Credits::NextEpisode, Credits::Skip];
@@ -15,6 +16,13 @@ const REMEMBER: [RememberTracks; 3] = [
     RememberTracks::Off,
 ];
 const RENDERERS: [Renderer; 2] = [Renderer::Gpu, Renderer::GpuNext];
+const LOG_LEVELS: [LevelFilter; 5] = [
+    LevelFilter::Error,
+    LevelFilter::Warn,
+    LevelFilter::Info,
+    LevelFilter::Debug,
+    LevelFilter::Trace,
+];
 const BUFFERS: [i32; 6] = [32, 64, 128, 256, 512, 1024];
 
 pub fn bind(app: &App, ctx: &Ctx) {
@@ -32,6 +40,9 @@ pub fn bind(app: &App, ctx: &Ctx) {
     mpv::set_buffer(ctx.0.mpv, settings.buffer);
     mpv::set_renderer(settings.renderer);
     state.set_can_choose_renderer(mpv::can_choose_renderer());
+    if let Ok(path) = logging::path() {
+        state.set_log_file(path.display().to_string().into());
+    }
     show(app, &settings);
 
     state.on_changed({
@@ -66,6 +77,11 @@ pub fn change(ctx: &Ctx, change: impl FnOnce(&mut Settings)) {
         mpv::set_buffer(ctx.0.mpv, settings.buffer);
     }
     mpv::set_renderer(settings.renderer);
+    if settings.log_level != before.log_level {
+        log::set_max_level(settings.log_level);
+        mpv::set_message_level(settings.log_level);
+    }
+    log::info!("changed: {settings:?}");
     if let Some(app) = ctx.app() {
         show(&app, &settings);
     }
@@ -84,6 +100,7 @@ fn show(app: &App, settings: &Settings) {
     state.set_quality_index(quality);
     state.set_buffer_index(index(&BUFFERS, &settings.buffer));
     state.set_renderer_index(index(&RENDERERS, &settings.renderer));
+    state.set_log_level_index(index(&LOG_LEVELS, &settings.log_level));
 }
 
 /// The lists always have a selection, so the indexes are valid.
@@ -94,6 +111,9 @@ fn read(state: &SettingsState, settings: &mut Settings) {
     let quality = state.get_quality_index() as usize;
     settings.max_bitrate = quality.checked_sub(1).map(|quality| QUALITIES[quality]);
     settings.renderer = RENDERERS[state.get_renderer_index() as usize];
+    if let Some(level) = LOG_LEVELS.get(state.get_log_level_index() as usize) {
+        settings.log_level = *level;
+    }
     // A size that isn't in the list, from editing the file, shows as -1.
     if let Some(buffer) = BUFFERS.get(state.get_buffer_index() as usize) {
         settings.buffer = *buffer;

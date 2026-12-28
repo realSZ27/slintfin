@@ -117,7 +117,7 @@ pub fn load(app: &App, load: &Load, client: Client, playback: &Playback) {
             next_episode(&client, &playback.item),
         );
         let segments = segments.unwrap_or_else(|e| {
-            log!("could not load media segments: {e}");
+            log::warn!("could not load media segments: {e}");
             vec![]
         });
         let image = next.as_ref().and_then(|next| next.poster.clone());
@@ -163,7 +163,7 @@ async fn next_episode(client: &Client, item: &Item) -> Option<Item> {
         return None;
     }
     client.next_episode(item).await.unwrap_or_else(|e| {
-        log!("could not load the next episode: {e}");
+        log::warn!("could not load the next episode: {e}");
         None
     })
 }
@@ -244,7 +244,7 @@ fn point_at(ctx: &Ctx, time: Duration) {
     let task = ctx.rt().spawn(async move {
         // A missing sheet only leaves the preview empty.
         if let Err(e) = load_sheet(load, client, trickplay, sheet, file).await {
-            log!("could not load thumbnails: {e}");
+            log::warn!("could not load thumbnails: {e}");
         }
     });
     preview.loading = Some((sheet, task.abort_handle()));

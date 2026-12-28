@@ -38,13 +38,13 @@ use uuid::Uuid;
 
 use crate::jellyfin::{Client, Error, Item, Result};
 use crate::settings::Settings;
-use crate::{App, AppState, Page, PlayerState, memory, session, storage};
+use crate::{App, AppState, Page, PlayerState, logging, memory, session, storage};
 
 /// How long the mouse has to be on a card to load its page.
 const HOVER_TIME: Duration = Duration::from_millis(60);
 
 /// A place the back button can return to.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub enum Route {
     Home,
     /// Any Jellyfin item; its kind decides between library and details page.
@@ -93,7 +93,7 @@ struct Shared {
 }
 
 impl Ctx {
-    pub fn new(app: &App, rt: &Handle, mpv: &'static Mpv) -> Self {
+    pub fn new(app: &App, rt: &Handle, mpv: &'static Mpv, settings: Settings) -> Self {
         let ctx = Ctx(Arc::new(Shared {
             app: app.as_weak(),
             rt: rt.clone(),
@@ -111,7 +111,7 @@ impl Ctx {
             details: Mutex::default(),
             pages: Mutex::default(),
             prefetch: Mutex::default(),
-            settings: Mutex::new(storage::load(storage::SETTINGS).unwrap_or_default()),
+            settings: Mutex::new(settings),
             picked: Mutex::default(),
             remembered: Mutex::new(storage::load(storage::TRACKS).unwrap_or_default()),
             images: images::Images::default(),
@@ -168,6 +168,7 @@ impl Ctx {
             }
             ctx.open(Route::Search);
         });
+        state.on_open_log(logging::show_file);
         let ctx = self.clone();
         state.on_open_settings(move || ctx.open(Route::Settings));
         let ctx = self.clone();
@@ -342,6 +343,7 @@ impl Ctx {
     /// `back` returns to where the page was scrolled to.
     fn show_current(&self, back: bool) {
         let route = self.0.history.lock().unwrap().last().cloned();
+        log::debug!("showing {route:?}");
         match route {
             Some(Route::Home) => {
                 // Libraries opened from here start without the last one's search.
@@ -449,7 +451,7 @@ impl Ctx {
     }
 
     fn show_error(&self, message: &str) {
-        log!("error page: {message}");
+        log::error!("error page: {message}");
         if let Some(app) = self.app() {
             app.global::<AppState>().set_error(message.into());
         }
