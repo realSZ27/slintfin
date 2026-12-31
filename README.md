@@ -34,6 +34,10 @@ cargo build --release
 Push a tag like `v0.2.0`. GitHub Actions then builds a zip for Windows and an AppImage,
 and adds them to a draft release. The version in `Cargo.toml` should be the same.
 
+The app checks GitHub Releases for newer versions. Windows installs updates after the app
+closes; other platforms show a notice and link to the release. Change this in Settings.
+Build without update support with `cargo build --no-default-features`.
+
 # Finding problems
 The settings page can open the log file, and set how much is written to it. For most
 problems, choose "Debug" and make the problem happen again. If the app doesn't get that

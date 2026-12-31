@@ -36,6 +36,8 @@ mod session;
 mod settings;
 mod storage;
 mod units;
+#[cfg(feature = "auto-update")]
+mod updates;
 
 // Generates `App`, `TrackInfo`, ... from the .slint files that build.rs compiles.
 slint::include_modules!();
@@ -65,6 +67,8 @@ fn main() {
         log::warn!("could not ask for desktop OpenGL: {e}");
     }
     let app = App::new().unwrap();
+    #[cfg(feature = "auto-update")]
+    let update_mode = settings.update_mode;
 
     mpv::spawn_event_thread(mpv, app.as_weak());
     mpv::bind_controls(&app, mpv);
@@ -80,6 +84,8 @@ fn main() {
     }
 
     let ctx = pages::Ctx::new(&app, rt.handle(), mpv, settings);
+    #[cfg(feature = "auto-update")]
+    updates::check(&app, rt.handle(), update_mode);
     session::bind(&app, &ctx);
     session::restore(&ctx);
 

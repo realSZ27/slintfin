@@ -61,6 +61,10 @@ pub async fn load(load: Load, client: Client) -> Result<()> {
         ("Server", Some(server)),
         ("Address", Some(session.server_url.clone())),
         ("Jellyfin version", Some(version)),
+        (
+            "Slintfin version",
+            Some(env!("CARGO_PKG_VERSION").to_string()),
+        ),
         ("This device", Some(session.device.name.clone())),
     ];
     let facts = facts.into_iter().filter_map(|(label, value)| {

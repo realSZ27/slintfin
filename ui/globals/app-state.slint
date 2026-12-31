@@ -112,6 +112,8 @@ export global SettingsState {
     in-out property <int> buffer-index;
     in-out property <int> renderer-index;
     in-out property <int> log-level-index;
+    in-out property <int> update-mode-index;
+    in property <bool> updates-enabled;
     callback changed();
 
     in property <[string]> qualities;
@@ -130,6 +132,13 @@ export global SettingsState {
     in property <string> seerr-error;
     callback connect-seerr(string, string);    // address, password if needed
     callback disconnect-seerr();
+}
+
+export global UpdateState {
+    in-out property <bool> visible;
+    in property <string> version;
+    in property <string> message;
+    in property <string> release-url;
 }
 
 export global HomeState {

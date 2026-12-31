@@ -17,6 +17,8 @@ pub struct Settings {
     /// How much video mpv downloads ahead, in MiB.
     pub buffer: i32,
     pub renderer: Renderer,
+    /// What to do when a newer release is available.
+    pub update_mode: UpdateMode,
     /// Of the Seerr server, or empty.
     pub seerr_address: String,
     /// What goes into the log file.
@@ -52,6 +54,15 @@ pub enum Renderer {
     GpuNext,
 }
 
+/// How the app handles newer releases.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateMode {
+    Auto,
+    Notify,
+    Disabled,
+}
+
 impl Renderer {
     /// What mpv calls it.
     pub fn name(self) -> &'static CStr {
@@ -71,8 +82,26 @@ impl Default for Settings {
             max_bitrate: None,
             buffer: 64,
             renderer: Renderer::Gpu,
+            update_mode: UpdateMode::default(),
             seerr_address: String::new(),
             log_level: LevelFilter::Info,
+        }
+    }
+}
+
+impl Default for UpdateMode {
+    fn default() -> Self {
+        #[cfg(all(feature = "auto-update", windows))]
+        {
+            Self::Auto
+        }
+        #[cfg(all(feature = "auto-update", not(windows)))]
+        {
+            Self::Notify
+        }
+        #[cfg(not(feature = "auto-update"))]
+        {
+            Self::Disabled
         }
     }
 }
@@ -114,6 +143,16 @@ pub fn qualities_for(bitrate: Option<i32>, codec: Option<&str>) -> &'static [i32
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn update_mode_defaults_for_the_platform() {
+        #[cfg(all(feature = "auto-update", windows))]
+        assert_eq!(UpdateMode::default(), UpdateMode::Auto);
+        #[cfg(all(feature = "auto-update", not(windows)))]
+        assert_eq!(UpdateMode::default(), UpdateMode::Notify);
+        #[cfg(not(feature = "auto-update"))]
+        assert_eq!(UpdateMode::default(), UpdateMode::Disabled);
+    }
 
     #[test]
     fn qualities() {

@@ -216,6 +216,20 @@ export component SettingsPage inherits Rectangle {
                     wrap: word-wrap;
                 }
 
+                if SettingsState.updates-enabled: Heading { text: "Updates"; }
+
+                if SettingsState.updates-enabled: Setting {
+                    name: "Updates";
+                    description: "On Windows, Auto update stages releases and applies them when Slintfin closes. Other platforms show the release page instead.";
+
+                    Choice {
+                        accessible-label: "Updates";
+                        // Same order as UPDATE_MODES in src/pages/settings.rs.
+                        model: ["Auto update", "Notify", "Disable"];
+                        current-index <=> SettingsState.update-mode-index;
+                    }
+                }
+
                 Heading { text: "Troubleshooting"; }
 
                 Setting {

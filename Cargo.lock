@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "Slintfin"
-version = "0.3.0"
+version = "0.3.2"
 dependencies = [
  "chrono",
  "directories",
@@ -17,6 +17,7 @@ dependencies = [
  "libmpv2-sys",
  "log",
  "reqwest",
+ "semver",
  "serde",
  "serde_json",
  "slint",

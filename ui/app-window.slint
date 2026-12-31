@@ -1,7 +1,7 @@
 import { Palette } from "std-widgets.slint";
-import { AppState, DetailsState, LoginState, Page } from "globals/app-state.slint";
+import { AppState, DetailsState, LoginState, Page, UpdateState } from "globals/app-state.slint";
 import { PlayerState } from "globals/player-state.slint";
-import { IconButton, Icons } from "components/icon-button.slint";
+import { ActionButton, IconButton, Icons } from "components/icon-button.slint";
 import { LoadingBar, Spinner } from "components/loading.slint";
 import { LoginPage } from "pages/login.slint";
 import { HomePage } from "pages/home.slint";
@@ -20,7 +20,7 @@ export {
 export {
     AppState, Card, CardList, CardPlay, CardRow, DetailsState, Fact, HomeState, LibraryState, Link,
     LoginState, MediaInfo, Page, ProfileState, RequestSeason, RequestState, SearchState,
-    SettingsState
+    SettingsState, UpdateState
 } from "globals/app-state.slint";
 
 export component App inherits Window {
@@ -74,4 +74,55 @@ export component App inherits Window {
     if AppState.page == Page.profile: ProfilePage { }
 
     if AppState.loading && AppState.page != Page.loading: LoadingBar { y: 0px; }
+
+    if UpdateState.visible: Rectangle {
+        x: max(16px, root.width - self.width - 16px);
+        y: max(16px, root.height - self.height - 16px);
+        width: min(400px, root.width - 32px);
+        height: content.preferred-height + 24px;
+        border-radius: 8px;
+        background: #24242c;
+        border-width: 1px;
+        border-color: #50505c;
+
+        content := VerticalLayout {
+            x: 12px;
+            y: 12px;
+            width: parent.width - 24px;
+            spacing: 8px;
+            alignment: start;
+
+            Text {
+                text: UpdateState.version == "" ? "Update could not be installed" : "Slintfin \{UpdateState.version} is available";
+                color: white;
+                font-size: 16px;
+                font-weight: 700;
+                wrap: word-wrap;
+            }
+
+            Text {
+                text: UpdateState.message;
+                color: #c0c0cc;
+                wrap: word-wrap;
+            }
+
+            HorizontalLayout {
+                alignment: end;
+                spacing: 8px;
+
+                ActionButton {
+                    text: "Release details";
+                    clicked => {
+                        Platform.open-url(UpdateState.release-url);
+                        UpdateState.visible = false;
+                    }
+                }
+
+                ActionButton {
+                    text: "Dismiss";
+                    clicked => { UpdateState.visible = false; }
+                }
+            }
+        }
+    }
 }
